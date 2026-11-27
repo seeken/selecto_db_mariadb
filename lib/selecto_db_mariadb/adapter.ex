@@ -166,6 +166,7 @@ defmodule SelectoDBMariaDB.Adapter do
   end
 
   @impl true
+  @spec rollback(term(), term()) :: no_return()
   def rollback(connection, reason), do: DBConnection.rollback(connection, reason)
 
   @impl true
