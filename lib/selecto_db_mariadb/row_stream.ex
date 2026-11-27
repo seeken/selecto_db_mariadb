@@ -379,6 +379,7 @@ defmodule SelectoDBMariaDB.RowStream do
 
   # Raised while the stream is enumerated: the Selecto.Error the non-stream
   # path returns for the same failure, as Selecto.Error.
+  @spec raise_error(term()) :: no_return()
   defp raise_error(reason),
     do: Selecto.Error.raise_stream_failure!(SelectoDBMariaDB.Adapter, reason)
 end
