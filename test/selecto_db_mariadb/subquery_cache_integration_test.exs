@@ -41,7 +41,7 @@ defmodule SelectoDBMariaDB.SubqueryCacheIntegrationTest do
 
         for bound <- [:engine, :required] do
           scoped = fn domain ->
-            base = Selecto.configure(domain, conn, adapter: Adapter, validate: false)
+            base = Selecto.configure!(domain, conn, adapter: Adapter, validate: false)
 
             if bound == :engine,
               do: Selecto.with_tenant(base, "t7"),

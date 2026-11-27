@@ -115,7 +115,7 @@ defmodule SelectoDBMariaDB.RollupTotalIntegrationTest do
       joins: %{}
     }
 
-    Selecto.configure(domain, conn, adapter: Adapter, validate: false)
+    Selecto.configure!(domain, conn, adapter: Adapter, validate: false)
   end
 
   defp with_database(fun) do

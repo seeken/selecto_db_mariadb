@@ -75,7 +75,9 @@ defmodule SelectoDBMariaDB.NameRuleIntegrationTest do
 
   defp p(ctx), do: dom(ctx.t.p, @pf)
   defp r(ctx), do: dom(ctx.t.r, @rf)
-  defp q(ctx, domain), do: Selecto.configure(domain, ctx.conn, adapter: @adapter, validate: false)
+
+  defp q(ctx, domain),
+    do: Selecto.configure!(domain, ctx.conn, adapter: @adapter, validate: false)
 
   defp outcome(query) do
     case Selecto.execute(query) do
@@ -755,7 +757,7 @@ defmodule SelectoDBMariaDB.NameRuleIntegrationTest do
 
     try do
       {:ok, conn} = @adapter.connect(c)
-      products = fn -> Selecto.configure(p(ctx), conn, adapter: @adapter, validate: false) end
+      products = fn -> Selecto.configure!(p(ctx), conn, adapter: @adapter, validate: false) end
 
       assert {:error, %Selecto.Error{details: %{reason: :placeholder_ambiguous}}} =
                Selecto.execute(nested_filter(products, ~S[selecto_root.name <> 'C:\']))
@@ -928,13 +930,13 @@ defmodule SelectoDBMariaDB.NameRuleIntegrationTest do
     assert {:error, ^error} = Selecto.execute_stream(bad)
   end
 
-  # Enumerating a stream raises Selecto.Error.Refused carrying the error the
+  # Enumerating a stream raises Selecto.Error carrying the error the
   # non-stream entry points return for the same failure.
   defp assert_stream_raises_as_execute(read, opts \\ []) do
     assert {:error, %Selecto.Error{} = error} = Selecto.execute(read)
     assert {:ok, stream} = Selecto.execute_stream(read, opts)
 
-    refused = assert_raise Selecto.Error.Refused, fn -> Enum.to_list(stream) end
+    refused = assert_raise Selecto.Error, fn -> Enum.to_list(stream) end
 
     assert {refused.type, refused.message, refused.details} ==
              {error.type, error.message, error.details}

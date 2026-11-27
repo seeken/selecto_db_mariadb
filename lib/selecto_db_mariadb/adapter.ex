@@ -92,7 +92,7 @@ defmodule SelectoDBMariaDB.Adapter do
   def normalize_execution_result(result), do: {:error, {:invalid_adapter_result, result}}
 
   @impl true
-  def normalize_error(%Selecto.Error{} = error), do: error
+  def normalize_error(%Selecto.Error{} = error), do: Selecto.Error.normalize(error)
   def normalize_error(%MyXQL.Error{} = error), do: sanitize_error(error)
   def normalize_error(%DBConnection.ConnectionError{} = error), do: sanitize_error(error)
   def normalize_error(reason), do: Selecto.Error.from_reason(reason)
@@ -164,6 +164,9 @@ defmodule SelectoDBMariaDB.Adapter do
         {:error, {:invalid_connection, connection}}
     end
   end
+
+  @impl true
+  def rollback(connection, reason), do: DBConnection.rollback(connection, reason)
 
   @impl true
   # A transaction Selecto owns ends through Session.owned_transaction/3, never

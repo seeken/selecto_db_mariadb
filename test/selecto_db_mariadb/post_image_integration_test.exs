@@ -348,7 +348,7 @@ defmodule SelectoDBMariaDB.PostImageIntegrationTest do
           {label, use} <- members() do
         base =
           member_domain(root_tf, required)
-          |> Selecto.configure(conn, adapter: Adapter, validate: false)
+          |> Selecto.configure!(conn, adapter: Adapter, validate: false)
 
         base = if tenant, do: Selecto.with_tenant(base, tenant), else: base
 

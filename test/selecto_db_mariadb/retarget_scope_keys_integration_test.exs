@@ -128,7 +128,7 @@ defmodule SelectoDBMariaDB.RetargetScopeKeysIntegrationTest do
               do: MyXQL.query!(conn, statement, [], query_type: :text)
 
           base =
-            Selecto.configure(retarget_domain(unquote(variant)), conn,
+            Selecto.configure!(retarget_domain(unquote(variant)), conn,
               adapter: SelectoDBMariaDB.Adapter,
               validate: false
             )
@@ -161,7 +161,7 @@ defmodule SelectoDBMariaDB.RetargetScopeKeysIntegrationTest do
       |> update_in([:schemas, :acc, :fields], &List.delete(&1, :org_key))
 
     assert_raise ArgumentError, ~r/target scope field :org_key is not declared/, fn ->
-      Selecto.configure(
+      Selecto.configure!(
         through,
         Selecto.Runtime.Context.new(SelectoDBMariaDB.Adapter, :compile_only),
         validate: false

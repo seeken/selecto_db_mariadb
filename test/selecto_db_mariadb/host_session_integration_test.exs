@@ -103,7 +103,7 @@ defmodule SelectoDBMariaDB.HostSessionIntegrationTest do
 
   defp selecto(conn, table \\ "hs_t") do
     domain(table)
-    |> Selecto.configure(conn, adapter: Adapter, validate: false)
+    |> Selecto.configure!(conn, adapter: Adapter, validate: false)
     |> Selecto.select(["id"])
     |> Selecto.order_by(["id"])
   end
@@ -305,7 +305,7 @@ defmodule SelectoDBMariaDB.HostSessionIntegrationTest do
 
     assert {:ok, stream} =
              domain
-             |> Selecto.configure(conn, adapter: Adapter, validate: false)
+             |> Selecto.configure!(conn, adapter: Adapter, validate: false)
              |> Selecto.select(["id"])
              |> Selecto.filter({:raw_sql_filter, "selecto_root.id > 0"})
              |> Selecto.execute_stream()
@@ -358,7 +358,7 @@ defmodule SelectoDBMariaDB.HostSessionIntegrationTest do
 
     mixed = fn ->
       domain
-      |> Selecto.configure(conn, adapter: Adapter, validate: false)
+      |> Selecto.configure!(conn, adapter: Adapter, validate: false)
       |> Selecto.select(["id", {:raw_sql, "1 AS one"}])
       |> Selecto.execute()
     end
@@ -568,7 +568,7 @@ defmodule SelectoDBMariaDB.HostSessionIntegrationTest do
         schemas: %{},
         joins: %{}
       }
-      |> Selecto.configure(conn, adapter: Adapter, validate: false)
+      |> Selecto.configure!(conn, adapter: Adapter, validate: false)
       |> Selecto.with_tenant(7)
       |> Selecto.select(["id"])
       |> Selecto.execute()

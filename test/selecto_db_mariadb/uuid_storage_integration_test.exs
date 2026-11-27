@@ -86,7 +86,7 @@ defmodule SelectoDBMariaDB.UuidStorageIntegrationTest do
 
     read = fn filter ->
       {:ok, {rows, _, _}} =
-        Selecto.configure(domain(), ctx.conn, adapter: @adapter, validate: false)
+        Selecto.configure!(domain(), ctx.conn, adapter: @adapter, validate: false)
         |> Selecto.filter(filter)
         |> Selecto.select(["id"])
         |> Selecto.execute()

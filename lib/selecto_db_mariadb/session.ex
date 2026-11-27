@@ -478,8 +478,9 @@ defmodule SelectoDBMariaDB.Session do
             end
 
           case {Process.get(key), result} do
-            {:failed, _} -> {:rollback, {:error, :rollback}}
+            # An explicit rollback reason must survive a previously failed scope.
             {_, {:error, _} = error} -> {:rollback, error}
+            {:failed, _} -> {:rollback, {:error, :rollback}}
             {_, {:ok, _} = ok} -> {:commit, ok}
             {_, other} -> {:commit, {:ok, other}}
           end

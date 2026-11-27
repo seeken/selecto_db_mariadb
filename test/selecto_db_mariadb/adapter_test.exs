@@ -261,7 +261,7 @@ defmodule SelectoDBMariaDB.AdapterTest do
   test "mariadb rollup uses WITH ROLLUP syntax without postgres wrapper" do
     selecto =
       sales_domain()
-      |> Selecto.configure(:mock_connection, adapter: SelectoDBMariaDB.Adapter, validate: false)
+      |> Selecto.configure!(:mock_connection, adapter: SelectoDBMariaDB.Adapter, validate: false)
       |> Selecto.select(["region", {:sum, "amount"}])
       |> Selecto.group_by(rollup: ["region"])
       |> Selecto.order_by([{"region", :asc}])

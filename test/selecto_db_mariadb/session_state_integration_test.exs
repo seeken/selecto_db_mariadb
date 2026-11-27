@@ -42,7 +42,7 @@ defmodule SelectoDBMariaDB.SessionStateIntegrationTest do
     domain(table, required_filters)
     |> update_in([:source, :fields], &(&1 ++ [:k]))
     |> put_in([:source, :columns, :k], %{type: :integer})
-    |> Selecto.configure(conn, adapter: Adapter, validate: false)
+    |> Selecto.configure!(conn, adapter: Adapter, validate: false)
     |> Selecto.with_tenant("t1")
     |> Selecto.select(select)
     |> Selecto.order_by(["id"])
@@ -174,7 +174,7 @@ defmodule SelectoDBMariaDB.SessionStateIntegrationTest do
       joins: %{},
       required_filters: required_filters
     }
-    |> Selecto.configure(Process.get(:conn), adapter: Adapter, validate: false)
+    |> Selecto.configure!(Process.get(:conn), adapter: Adapter, validate: false)
     |> Selecto.select(["id"])
     |> Selecto.order_by(["id"])
     |> Selecto.execute()
@@ -294,7 +294,7 @@ defmodule SelectoDBMariaDB.SessionStateIntegrationTest do
 
   defp run_domain(domain) do
     domain
-    |> Selecto.configure(Process.get(:conn), adapter: Adapter, validate: false)
+    |> Selecto.configure!(Process.get(:conn), adapter: Adapter, validate: false)
     |> Selecto.select(["id"])
     |> Selecto.order_by(["id"])
     |> Selecto.execute()
@@ -398,7 +398,7 @@ defmodule SelectoDBMariaDB.SessionStateIntegrationTest do
       # Each read is keyed by its own table's types.
       selecto =
         domain.("rv_v", :utc_datetime)
-        |> Selecto.configure(conn, adapter: Adapter, validate: false)
+        |> Selecto.configure!(conn, adapter: Adapter, validate: false)
 
       assert {:ok, prepared} = Adapter.prepare_read(selecto, conn)
       assert Map.keys(prepared.set.storage_column_types) == ["rv_v"]
@@ -473,7 +473,7 @@ defmodule SelectoDBMariaDB.SessionStateIntegrationTest do
 
       selecto =
         domain.("r40_direct", :ts, :utc_datetime)
-        |> Selecto.configure(conn, adapter: Adapter, validate: false)
+        |> Selecto.configure!(conn, adapter: Adapter, validate: false)
 
       assert {:ok, prepared} = Adapter.prepare_read(selecto, conn)
       assert prepared.set.storage_column_types["r40_direct"]["ts"] == MapSet.new(["timestamp"])
@@ -541,7 +541,7 @@ defmodule SelectoDBMariaDB.SessionStateIntegrationTest do
       result =
         domain.("v_fmt")
         |> Map.put(:required_filters, [])
-        |> Selecto.configure(conn, adapter: Adapter, validate: false)
+        |> Selecto.configure!(conn, adapter: Adapter, validate: false)
         |> Selecto.select(["id"])
         |> Selecto.filter({"k", {:gte, "2"}})
         |> Selecto.order_by(["id"])
@@ -620,7 +620,7 @@ defmodule SelectoDBMariaDB.SessionStateIntegrationTest do
 
       result =
         domain
-        |> Selecto.configure(conn, adapter: Adapter, validate: false)
+        |> Selecto.configure!(conn, adapter: Adapter, validate: false)
         |> Selecto.with_cte(:m)
         |> Selecto.select(["id"])
         |> Selecto.order_by(["id"])

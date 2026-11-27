@@ -269,7 +269,7 @@ defmodule SelectoDBMariaDB.DecimalOperandIntegrationTest do
   defp integral?({:between, lo, hi}), do: Decimal.integer?(lo) and Decimal.integer?(hi)
 
   test "every operator answers exactly on every column type, indexed or not", ctx do
-    q = Selecto.configure(domain(), ctx.conn, adapter: @adapter, validate: false)
+    q = Selecto.configure!(domain(), ctx.conn, adapter: @adapter, validate: false)
 
     wrong =
       for {field, _type} <- @fields, cond <- conditions(), checked?(field, cond), reduce: [] do
@@ -293,7 +293,7 @@ defmodule SelectoDBMariaDB.DecimalOperandIntegrationTest do
   end
 
   test "a Decimal in host SQL text binds as the host wrote it", ctx do
-    q = Selecto.configure(domain(), ctx.conn, adapter: @adapter, validate: false)
+    q = Selecto.configure!(domain(), ctx.conn, adapter: @adapter, validate: false)
     v = Decimal.new("0.333333")
     want = for id <- @rows, rem(id, 7) == 4, do: id
 
@@ -417,7 +417,7 @@ defmodule SelectoDBMariaDB.DecimalOperandIntegrationTest do
                 do: id
 
           {:ok, {rows, _, _}} =
-            Selecto.configure(parent, ctx.conn, adapter: @adapter, validate: false)
+            Selecto.configure!(parent, ctx.conn, adapter: @adapter, validate: false)
             |> Selecto.join_parameterize(:c, "x", [{col, f}])
             |> Selecto.filter({"c:x.id", :not_null})
             |> Selecto.select(["id"])
@@ -523,7 +523,7 @@ defmodule SelectoDBMariaDB.DecimalOperandIntegrationTest do
   end
 
   test "an indexed column keeps its index for = and range comparisons", ctx do
-    q = Selecto.configure(domain(), ctx.conn, adapter: @adapter, validate: false)
+    q = Selecto.configure!(domain(), ctx.conn, adapter: @adapter, validate: false)
 
     for field <- [:i, :d],
         {op, v} <- [{:=, Decimal.new(2)}, {:=, Decimal.new("1.5")}, {:>=, Decimal.new("1.5")}] do

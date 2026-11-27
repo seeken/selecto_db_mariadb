@@ -31,7 +31,7 @@ defmodule SelectoDBMariaDB.ThroughScopeIntegrationTest do
             else: [{:tenant, "t1"}, {:required, "t1"}]
 
         for bound <- bounds do
-          base = Selecto.configure(domain, conn, adapter: Adapter, validate: false)
+          base = Selecto.configure!(domain, conn, adapter: Adapter, validate: false)
 
           base =
             case bound do

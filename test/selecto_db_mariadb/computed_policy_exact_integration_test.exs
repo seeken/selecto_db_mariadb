@@ -44,7 +44,7 @@ defmodule SelectoDBMariaDB.ComputedPolicyExactIntegrationTest do
             joins: %{},
             required_filters: [{"is_t1", true}]
           }
-          |> Selecto.configure(conn, adapter: Adapter, validate: false)
+          |> Selecto.configure!(conn, adapter: Adapter, validate: false)
           |> Selecto.select(["id"])
 
         assert ids(query) == [1], inspect(expression)
@@ -75,7 +75,7 @@ defmodule SelectoDBMariaDB.ComputedPolicyExactIntegrationTest do
         base =
           site_type
           |> wp_domain()
-          |> Selecto.configure(conn, adapter: Adapter, validate: false)
+          |> Selecto.configure!(conn, adapter: Adapter, validate: false)
           |> bind.()
 
         label = inspect(site_type)
@@ -143,7 +143,7 @@ defmodule SelectoDBMariaDB.ComputedPolicyExactIntegrationTest do
       for field <- ["flag", "flag_in", "flag_nested"] do
         query =
           cb_domain([{field, "y"}])
-          |> Selecto.configure(conn, adapter: Adapter, validate: false)
+          |> Selecto.configure!(conn, adapter: Adapter, validate: false)
           |> Selecto.select(["id"])
 
         assert ids(query) == [1], field
@@ -151,7 +151,7 @@ defmodule SelectoDBMariaDB.ComputedPolicyExactIntegrationTest do
 
       joined =
         cb_domain([{"a.is_s1", true}])
-        |> Selecto.configure(conn, adapter: Adapter, validate: false)
+        |> Selecto.configure!(conn, adapter: Adapter, validate: false)
         |> Selecto.select(["id", "a.label"])
 
       assert rows(joined) == [[1, "mine"], [4, "mine"]]

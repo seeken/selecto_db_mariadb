@@ -25,7 +25,7 @@ defmodule SelectoDBMariaDB.HostScopeBoundaryIntegrationTest do
             ] do
           {:ok, query} =
             domain
-            |> Selecto.configure(conn, adapter: Adapter, validate: false)
+            |> Selecto.configure!(conn, adapter: Adapter, validate: false)
             |> bind.()
             |> Selecto.filter([{column, value}])
             |> Selecto.Tenant.require_read_boundary()
@@ -51,7 +51,7 @@ defmodule SelectoDBMariaDB.HostScopeBoundaryIntegrationTest do
               {hs_domain(), "org_key", "t1", & &1},
               {site_domain(), "site", "s1", &Selecto.with_tenant(&1, 1)}
             ] do
-          base = domain |> Selecto.configure(conn, adapter: Adapter, validate: false) |> bind.()
+          base = domain |> Selecto.configure!(conn, adapter: Adapter, validate: false) |> bind.()
 
           page =
             Selecto.CannedPage.new!(Selecto.filter(base, [{column, value}]),
@@ -94,7 +94,7 @@ defmodule SelectoDBMariaDB.HostScopeBoundaryIntegrationTest do
               }
             })
 
-          target = Selecto.configure(domain, conn, adapter: Adapter, validate: false)
+          target = Selecto.configure!(domain, conn, adapter: Adapter, validate: false)
 
           assert {:ok, %{results: results}} =
                    Selecto.CoDomain.lookup(source, target, :lookup, "alpha", scope: scope)
@@ -142,7 +142,7 @@ defmodule SelectoDBMariaDB.HostScopeBoundaryIntegrationTest do
               joins: %{},
               required_filters: [filter]
             }
-            |> Selecto.configure(conn, adapter: Adapter, validate: false)
+            |> Selecto.configure!(conn, adapter: Adapter, validate: false)
             |> Selecto.select(["id"])
 
           assert ids(query) == [1], inspect({n_type, s_type, filter})
@@ -189,7 +189,7 @@ defmodule SelectoDBMariaDB.HostScopeBoundaryIntegrationTest do
             },
             joins: %{owner: %{type: :left, name: "owner"}}
           }
-          |> Selecto.configure(conn, adapter: Adapter, validate: false)
+          |> Selecto.configure!(conn, adapter: Adapter, validate: false)
           |> Selecto.with_tenant(7)
           |> Selecto.select(["id", "owner.id"])
 

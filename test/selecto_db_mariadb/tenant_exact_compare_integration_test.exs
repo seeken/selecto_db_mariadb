@@ -301,7 +301,7 @@ defmodule SelectoDBMariaDB.TenantExactCompareIntegrationTest do
               {site, "site", "s1", &Selecto.with_tenant(&1, 1)}
             ] do
           configure = fn domain ->
-            domain |> Selecto.configure(conn, adapter: Adapter, validate: false) |> bind.()
+            domain |> Selecto.configure!(conn, adapter: Adapter, validate: false) |> bind.()
           end
 
           # Any depth of the host predicate tree: =, <>, IN, NOT IN under
@@ -323,7 +323,7 @@ defmodule SelectoDBMariaDB.TenantExactCompareIntegrationTest do
                  configure.(domain) |> Selecto.Tenant.require_tenant_filter(shape)},
                 {"trusted context",
                  domain
-                 |> Selecto.configure(conn, adapter: Adapter, validate: false)
+                 |> Selecto.configure!(conn, adapter: Adapter, validate: false)
                  |> Selecto.with_tenant(
                    if(column == "site",
                      do: %{tenant_id: 1, required_filters: [shape]},
@@ -390,7 +390,7 @@ defmodule SelectoDBMariaDB.TenantExactCompareIntegrationTest do
           query =
             domain
             |> Map.put(:required_filters, [filter])
-            |> Selecto.configure(conn, adapter: Adapter, validate: false)
+            |> Selecto.configure!(conn, adapter: Adapter, validate: false)
             |> Selecto.select(["id"])
 
           {sql, _params} = Selecto.to_sql(query)
@@ -422,7 +422,7 @@ defmodule SelectoDBMariaDB.TenantExactCompareIntegrationTest do
         joins: %{},
         required_filters: [filter]
       }
-      |> Selecto.configure(conn, adapter: Adapter, validate: false)
+      |> Selecto.configure!(conn, adapter: Adapter, validate: false)
       |> Selecto.select(["id"])
       |> ids()
     end
@@ -621,7 +621,7 @@ defmodule SelectoDBMariaDB.TenantExactCompareIntegrationTest do
         domain = put_in(domain(), [:source, :columns, :tenant_id], %{type: :uuid})
 
         query =
-          Selecto.configure(domain, conn, adapter: Adapter, validate: false)
+          Selecto.configure!(domain, conn, adapter: Adapter, validate: false)
           |> Selecto.with_tenant(@uuid)
           |> Selecto.select(["id"])
 
@@ -649,7 +649,7 @@ defmodule SelectoDBMariaDB.TenantExactCompareIntegrationTest do
 
       {sql, _params} =
         domain
-        |> Selecto.configure(context)
+        |> Selecto.configure!(context)
         |> Selecto.with_tenant(7)
         |> Selecto.select(["id", "customer.name"])
         |> Selecto.to_sql()
@@ -672,7 +672,7 @@ defmodule SelectoDBMariaDB.TenantExactCompareIntegrationTest do
 
   defp configure(conn, joins \\ nil) do
     domain = if joins, do: Map.put(domain(), :joins, joins), else: domain()
-    Selecto.configure(domain, conn, adapter: Adapter, validate: false)
+    Selecto.configure!(domain, conn, adapter: Adapter, validate: false)
   end
 
   defp relation(table, columns, associations, tenant_field) do

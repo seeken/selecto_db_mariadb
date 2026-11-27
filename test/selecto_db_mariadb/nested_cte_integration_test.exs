@@ -69,15 +69,15 @@ defmodule SelectoDBMariaDB.NestedCteIntegrationTest do
     rdom = domain("r", id: :integer, product_id: :integer, title: :string)
 
     all = fn ->
-      Selecto.configure(pdom, conn, adapter: Adapter) |> Selecto.select(["id", "name"])
+      Selecto.configure!(pdom, conn, adapter: Adapter) |> Selecto.select(["id", "name"])
     end
 
     body = fn ->
-      Selecto.configure(rdom, conn, adapter: Adapter)
+      Selecto.configure!(rdom, conn, adapter: Adapter)
       |> Selecto.with_cte(
         own_name,
         fn ->
-          Selecto.configure(pdom, conn, adapter: Adapter)
+          Selecto.configure!(pdom, conn, adapter: Adapter)
           |> Selecto.select(["id", "name"])
           |> Selecto.filter({"id", 1})
         end,
@@ -93,7 +93,7 @@ defmodule SelectoDBMariaDB.NestedCteIntegrationTest do
       |> Selecto.select(["id", "oj.label"])
     end
 
-    Selecto.configure(rdom, conn, adapter: Adapter)
+    Selecto.configure!(rdom, conn, adapter: Adapter)
     |> Selecto.with_cte("allp", all, columns: ["pid", "label"])
     |> Selecto.with_cte("cb", body,
       columns: ["rid", "clab"],

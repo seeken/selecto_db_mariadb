@@ -262,7 +262,7 @@ defmodule SelectoDBMariaDB.RowStream do
         raise_error({:stream_producer_exit, reason})
     after
       receive_timeout ->
-        raise Selecto.Error.Refused,
+        raise Selecto.Error,
               Selecto.Error.timeout_error("MariaDB stream timed out waiting for rows")
     end
   end
@@ -378,7 +378,7 @@ defmodule SelectoDBMariaDB.RowStream do
   end
 
   # Raised while the stream is enumerated: the Selecto.Error the non-stream
-  # path returns for the same failure, as Selecto.Error.Refused.
+  # path returns for the same failure, as Selecto.Error.
   defp raise_error(reason),
     do: Selecto.Error.raise_stream_failure!(SelectoDBMariaDB.Adapter, reason)
 end

@@ -79,7 +79,7 @@ defmodule SelectoDBMariaDB.NestedWithIntegrationTest do
 
   defp p, do: domain("p", id: :integer, name: :string, tenant_id: :integer)
   defp r, do: domain("r", id: :integer, product_id: :integer, title: :string)
-  defp q(conn, domain), do: Selecto.configure(domain, conn, adapter: @adapter, validate: false)
+  defp q(conn, domain), do: Selecto.configure!(domain, conn, adapter: @adapter, validate: false)
 
   defp rows(query) do
     {:ok, {rows, _, _}} = Selecto.execute(query)

@@ -22,7 +22,7 @@ Pass the adapter explicitly when configuring Selecto:
 
 ```elixir
 selecto =
-  Selecto.configure(domain, mariadb_opts,
+  Selecto.configure!(domain, mariadb_opts,
     adapter: SelectoDBMariaDB.Adapter
   )
 ```

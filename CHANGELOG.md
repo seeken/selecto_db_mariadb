@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Normalize public read refusals to `%Selecto.Error{code, type, details}` and
+  support opaque rollback reasons from the core transaction boundary. Native
+  call sites use the core 0.6 `configure!/3` constructor; lazy read failures
+  raise `Selecto.Error` directly where streams are supported.
+
 - `days_between` computed values: `DATEDIFF` of the two dates.
 - `supports?(:rollup_without_grouping)` is true: MariaDB's `WITH ROLLUP` has
   no `GROUPING()`, so callers that need the subtotal marker (the selecto_api
@@ -48,7 +53,7 @@
   atom. Streams enumerate
   in any process, again, and after a halt (see selecto_db_mysql).
 - A failure while a stream is enumerated (a refused stored value, a server
-  error, a timeout) raises `Selecto.Error.Refused` typed as the non-stream
+  error, a timeout) raises `Selecto.Error` typed as the non-stream
   read would return it, instead of a RuntimeError carrying only a message.
 - A NaN or infinite Decimal param refuses typed (`parameter_unbindable`)
   instead of being sent as text, which MariaDB compares as 0.
