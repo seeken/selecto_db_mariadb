@@ -36,7 +36,7 @@ cat > mix.exs <<EX
  def application, do: [extra_applications: [:logger]]
  end
 EX
-export SELECTO_ECOSYSTEM_USE_LOCAL=1 SELECTO_ECOSYSTEM_SELECTO_PATH=/tmp/selecto
+export SELECTO_ECOSYSTEM_USE_LOCAL=1 SELECTO_LIVE_SELECTO=/tmp/selecto
 mix deps.get
 mix deps.tree > /evidence/production-dependencies.txt
 mix compile
