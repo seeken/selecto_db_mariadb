@@ -16,7 +16,7 @@ repo=$(basename "$(find /source -maxdepth 1 -name mix.exs -printf '%h')")
 if [[ $backend != core ]]; then
  cp -a /source /tmp/adapter
  cd /tmp/adapter
- SELECTO_ECOSYSTEM_USE_LOCAL=0 elixir -e '
+ SELECTO_ECOSYSTEM_USE_LOCAL=0 SELECTO_HEX_PACKAGE_BUILD=1 elixir -e '
  Mix.start()
  version=Mix.Project.in_project(:selecto, "/tmp/selecto", fn _ -> Mix.Project.config()[:version] end)
  Code.compile_file("mix.exs")
@@ -54,5 +54,5 @@ du -sbL _build/prod/lib > /evidence/compiled-prefix-bytes.txt
 # proves only the production dependency closure and the public query above.
 if [[ $backend != core ]]; then
  cd /tmp/adapter
- SELECTO_ECOSYSTEM_USE_LOCAL=0 mix hex.build > /evidence/package-build.txt 2>&1
+ SELECTO_ECOSYSTEM_USE_LOCAL=0 SELECTO_HEX_PACKAGE_BUILD=1 mix hex.build > /evidence/package-build.txt 2>&1
 fi
