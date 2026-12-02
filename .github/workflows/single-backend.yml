@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
       - name: Check out immutable public Core anonymously
         env:
-          CORE_REF: a9353833a489a74c44ae92f626fd2d3f11b1576f
+          CORE_REF: 3c33ed164e4c60298eca89cf5bf2a511a8d68204
           GIT_TERMINAL_PROMPT: '0'
         run: |
           [[ "$CORE_REF" =~ ^[0-9a-f]{40}$ ]] || exit 1
