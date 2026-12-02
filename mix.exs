@@ -1,7 +1,7 @@
 defmodule SelectoDBMariaDB.MixProject do
   use Mix.Project
 
-  @selecto_ref "e9ed86463ce96aa94970988f725e0180a1abdda4"
+  @selecto_ref "b4773f0b20712ca302276cd7b4432852283f0edf"
   @version "0.5.0"
   @source_url "https://github.com/seeken/selecto_db_mariadb"
 
