@@ -1,5 +1,5 @@
 %{
-  "selecto": {:git, "https://github.com/seeken/selecto.git", "02f0ef3a0f2c6a0b061dfb6aa02bff297df214cf", [ref: "02f0ef3a0f2c6a0b061dfb6aa02bff297df214cf"]},
+  "selecto": {:git, "https://github.com/seeken/selecto.git", "083fa73d36aeca5ea4f0266fbd83628183ba64ca", [ref: "083fa73d36aeca5ea4f0266fbd83628183ba64ca"]},
   "certifi": {:hex, :certifi, "2.15.0", "0e6e882fcdaaa0a5a9f2b3db55b1394dba07e8d6d9bcad08318fb604c6839712", [:rebar3], [], "hexpm", "b147ed22ce71d72eafdad94f055165c1c182f61a2ff49df28bcc71d1d5b94a60"},
   "combine": {:hex, :combine, "0.10.0", "eff8224eeb56498a2af13011d142c5e7997a80c8f5b97c499f84c841032e429f", [:mix], [], "hexpm", "1b1dbc1790073076580d0d1d64e42eae2366583e7aecd455d1215b0d16f2451b"},
   "db_connection": {:hex, :db_connection, "2.9.0", "a6a97c5c958a2d7091a58a9be40caf41ab496b0701d21e1d1abff3fa27a7f371", [:mix], [{:telemetry, "~> 0.4 or ~> 1.0", [hex: :telemetry, repo: "hexpm", optional: false]}], "hexpm", "17d502eacaf61829db98facf6f20808ed33da6ccf495354a41e64fe42f9c509c"},
