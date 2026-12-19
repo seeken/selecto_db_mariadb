@@ -99,7 +99,7 @@ defmodule SelectoDBMariaDB.Dialect do
 
   @impl true
   def render_json_extraction(%Extraction{} = fragment, _selecto) do
-    extraction = ["JSON_EXTRACT(", column_ref(fragment), ", '", json_path(fragment.path), "')"]
+    extraction = json_at(column_ref(fragment), fragment.path, &key_path/1)
     extraction = if fragment.as_text, do: ["JSON_UNQUOTE(", extraction, ")"], else: extraction
     {:ok, cast_json(extraction, fragment.cast)}
   end
@@ -111,15 +111,15 @@ defmodule SelectoDBMariaDB.Dialect do
   end
 
   @impl true
-  def render_json_key_exists(%KeyExists{} = fragment, _selecto) do
-    {:ok,
-     [
-       "JSON_CONTAINS_PATH(",
-       column_ref(fragment),
-       ", 'one', '",
-       json_path(fragment.path),
-       "')"
-     ]}
+  def render_json_key_exists(%KeyExists{path: path} = fragment, _selecto) do
+    column = column_ref(fragment)
+
+    if Enum.any?(path, &array_index/1) do
+      value = json_at(column, path, &key_path/1)
+      {:ok, ["(CASE WHEN ", column, " IS NOT NULL THEN ", value, " IS NOT NULL END)"]}
+    else
+      {:ok, ["JSON_CONTAINS_PATH(", column, ", 'one', ", key_path(path), ")"]}
+    end
   end
 
   @impl true
@@ -473,13 +473,7 @@ defmodule SelectoDBMariaDB.Dialect do
       )
       when map_size(fragment) == 5 do
     if computed_expression?(expression) and Enum.all?(path, &computed_path_marker?/1) do
-      path_sql = [
-        "CONCAT('$', ",
-        path |> Enum.map(&path_segment/1) |> Enum.intersperse(", "),
-        ")"
-      ]
-
-      extracted = ["JSON_EXTRACT(", expression, ", ", path_sql, ")"]
+      extracted = json_at(expression, path, &bound_path/1)
 
       {:ok,
        [
@@ -513,10 +507,9 @@ defmodule SelectoDBMariaDB.Dialect do
 
   def render_computed_value(_fragment, _selecto), do: invalid_computed_value(:unknown)
 
-  defp path_segment({:param, value} = marker) do
-    if Regex.match?(~r/\A[0-9]+\z/, value),
-      do: ["'[', ", marker, ", ']'"],
-      else: ["'.\"', ", marker, ", '\"'"]
+  defp bound_path(segments) do
+    keys = segments |> Enum.map(&["'.\"', ", &1, ", '\"'"]) |> Enum.intersperse(", ")
+    ["CONCAT('$', ", keys, ")"]
   end
 
   defp computed_expression?(expression),
@@ -879,6 +872,46 @@ defmodule SelectoDBMariaDB.Dialect do
     ]
   end
 
+  # The JSON value at `path`, where `keys` writes a path of object keys. A number
+  # names an array element or an object key, whichever the value there has, so it
+  # is a step that asks for both. `$[0]` would match a value that is no array too;
+  # the first of `$[*]` does not.
+  defp json_at(document, path, keys) do
+    case Enum.split_while(path, &is_nil(array_index(&1))) do
+      {names, []} ->
+        ["JSON_EXTRACT(", document, ", ", keys.(names), ")"]
+
+      {[], [number | rest]} ->
+        index = array_index(number)
+        element = if index == 0, do: "'$[*]'", else: "'$[#{index}]'"
+        both = ["JSON_EXTRACT(", document, ", ", element, ", ", keys.([number]), ")"]
+        step = ["JSON_EXTRACT(", both, ", '$[0]')"]
+        if rest == [], do: step, else: json_at(step, rest, keys)
+
+      {names, rest} ->
+        json_at(["JSON_EXTRACT(", document, ", ", keys.(names), ")"], rest, keys)
+    end
+  end
+
+  # No array is longer than nine digits can say.
+  defp array_index({:param, segment}), do: array_index(segment)
+
+  defp array_index(segment) do
+    segment = to_string(segment)
+    if segment =~ ~r/\A[0-9]{1,9}\z/, do: String.to_integer(segment)
+  end
+
+  defp key_path(keys) do
+    path =
+      Enum.map_join(keys, fn key ->
+        if to_string(key) =~ ~r/\A[0-9]+\z/,
+          do: ~s(."#{key}"),
+          else: "." <> safe_segment!(key)
+      end)
+
+    ["'$", escape_literal(path), "'"]
+  end
+
   defp json_path(path) do
     path
     |> Enum.reduce("$", fn segment, acc ->
@@ -892,9 +925,10 @@ defmodule SelectoDBMariaDB.Dialect do
 
   defp parse_operation_path(nil), do: []
 
+  # `$.a[0]`, `$[0]` and `a` alike.
   defp parse_operation_path(path) do
     path
-    |> String.replace_prefix("$.", "")
+    |> String.replace(~r/\A\$(?=[.\[]|\z)/, "")
     |> String.split(~r/[\.\[\]]/, trim: true)
   end
 

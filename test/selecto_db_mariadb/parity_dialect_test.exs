@@ -41,7 +41,8 @@ defmodule SelectoDBMariaDB.ParityDialectTest do
     text = sql(rendered)
 
     assert text =~
-             "JSON_TYPE(JSON_EXTRACT(doc, CONCAT('$', '.\"', <items>, '\"', '[', <0>, ']'))) = 'NULL'"
+             "JSON_TYPE(JSON_EXTRACT(JSON_EXTRACT(JSON_EXTRACT(doc, CONCAT('$', '.\"', <items>, '\"')), " <>
+               "'$[*]', CONCAT('$', '.\"', <0>, '\"')), '$[0]')) = 'NULL'"
 
     unsafe = %{fragment | path: [{:param, "a'b"}]}
     assert {:error, _} = Dialect.render_computed_value(unsafe, %{})

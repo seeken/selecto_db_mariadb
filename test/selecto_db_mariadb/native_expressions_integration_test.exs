@@ -205,6 +205,64 @@ defmodule SelectoDBMariaDB.NativeExpressionsIntegrationTest do
     assert to_string(date) == "2026-03-08"
   end
 
+  test "a number in a JSON path is an index or a key, whichever the value has", context do
+    documents = [
+      ~s({"a":5}),
+      ~s({"a":"x"}),
+      ~s({"a":true}),
+      ~s({"a":null}),
+      ~s({}),
+      ~s({"a":{"b":1}}),
+      ~s({"a":{"0":7,"1":[4]}}),
+      ~s({"a":[9,[3,{"0":"x"}]]}),
+      ~s({"a":[null]}),
+      ~s([6,[7]])
+    ]
+
+    MyXQL.query!(context.connection, "CREATE TABLE documents (id INT, doc JSON)", [])
+
+    for {document, id} <- Enum.with_index(documents, 1),
+        do:
+          MyXQL.query!(context.connection, "INSERT INTO documents VALUES (?, ?)", [id, document])
+
+    base =
+      sales_domain()
+      |> put_in([:source, :source_table], "documents")
+      |> put_in([:source, :fields], [:id, :doc])
+      |> put_in([:source, :associations], %{})
+      |> Map.put(:joins, %{})
+      |> Selecto.configure!(context.connection, adapter: @adapter)
+
+    for {path, texts, ids} <- [
+          {["a", 0], %{7 => "7", 8 => "9"}, [7, 8, 9]},
+          {["a", 1, 0], %{7 => "4", 8 => "3"}, [7, 8]},
+          {["a", 1, 1, 0], %{8 => "x"}, [8]},
+          {["a", 2], %{}, []},
+          {["a", "01", 0], %{8 => "3"}, [8]},
+          {[0], %{10 => "6"}, [10]},
+          {[1, 0], %{10 => "7"}, [10]}
+        ],
+        dotted <- dotted(path) do
+      query =
+        base
+        |> Selecto.select([
+          "id",
+          {:computed_value, ["json_text", "doc", path]}
+        ])
+        |> Selecto.json_select({:json_extract_text, "doc", dotted, as: "text"})
+        |> Selecto.order_by(["id"])
+
+      assert for([id, text, _] <- rows(query), text, into: %{}, do: {id, text}) == texts
+
+      # Extraction as text answers a JSON null with the text "null".
+      extracted = for [id, _, text] <- rows(query), text != nil and id != 9, do: {id, text}
+      assert Map.new(extracted) == texts
+
+      exists = Selecto.filter(query, Expr.json_path_exists("doc", dotted))
+      assert Enum.map(rows(exists), &hd/1) == ids
+    end
+  end
+
   test "an array collection keeps its order and limit", context do
     collection = fn options ->
       context
@@ -237,14 +295,6 @@ defmodule SelectoDBMariaDB.NativeExpressionsIntegrationTest do
     end
   end
 
-  test "a decimal can be selected as a literal", context do
-    for literal <- [Decimal.new("1.50"), Expr.lit(Decimal.new("1.50"))] do
-      query = context |> sales() |> Selecto.select([literal]) |> Selecto.filter({"id", 1})
-      assert [[value]] = rows(query)
-      assert Decimal.equal?(value, "1.5")
-    end
-  end
-
   defp sales_domain do
     %{
       name: "Sales",
@@ -269,6 +319,21 @@ defmodule SelectoDBMariaDB.NativeExpressionsIntegrationTest do
       joins: %{lines: %{name: "Lines", type: :left}}
     }
   end
+
+  test "a decimal can be selected as a literal", context do
+    for literal <- [Decimal.new("1.50"), Expr.lit(Decimal.new("1.50"))] do
+      query = context |> sales() |> Selecto.select([literal]) |> Selecto.filter({"id", 1})
+      assert [[value]] = rows(query)
+      assert Decimal.equal?(value, "1.5")
+    end
+  end
+
+  defp dotted(path) do
+    ["$." <> Enum.join(path, "."), "$" <> Enum.map_join(path, &step/1)]
+  end
+
+  defp step(key) when is_binary(key), do: "." <> key
+  defp step(index), do: "[#{index}]"
 
   defp lines_domain, do: %{name: "Lines", source: lines_source(), schemas: %{}, joins: %{}}
 

@@ -4,6 +4,12 @@
 
 - Support `date_trunc` (`Selecto.Expr.date_trunc/2`), returning a `DATETIME`. A
   named time zone is refused.
+- A number in a JSON path names an array element or an object key, whichever the
+  value there has, in `json_text` computed values, JSON extraction and JSON path
+  existence, as on PostgreSQL. Before, `["a", 0]` on `{"a":5}` gave `5` and on
+  `{"a":{"0":7}}` the whole object, because MariaDB treats a single value as the
+  first element of an array. A path may start with an index, as in `$[0].name`,
+  which was refused.
 - Normalize public read refusals to `%Selecto.Error{code, type, details}` and
   support opaque rollback reasons from the core transaction boundary. Native
   call sites use the core 0.6 `configure!/3` constructor; lazy read failures
