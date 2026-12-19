@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The lock file takes `decimal` 3.2.1, which fixes
+  [EEF-CVE-2026-137152](https://osv.dev/vulnerability/EEF-CVE-2026-137152): a long
+  text could stall the parser. A host's own lock file decides for the host, so
+  update `decimal` there too.
 - Support `date_trunc` (`Selecto.Expr.date_trunc/2`), returning a `DATETIME`. A
   named time zone is refused.
 - A number in a JSON path names an array element or an object key, whichever the
