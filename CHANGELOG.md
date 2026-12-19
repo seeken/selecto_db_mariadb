@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Support `date_trunc` (`Selecto.Expr.date_trunc/2`), returning a `DATETIME`. A
+  named time zone is refused.
 - Normalize public read refusals to `%Selecto.Error{code, type, details}` and
   support opaque rollback reasons from the core transaction boundary. Native
   call sites use the core 0.6 `configure!/3` constructor; lazy read failures

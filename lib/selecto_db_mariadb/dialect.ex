@@ -23,6 +23,16 @@ defmodule SelectoDBMariaDB.Dialect do
     end
   end
 
+  # A DATETIME, not text; weeks start on Monday. There are no zones to convert
+  # between without the server's time zone tables.
+  def render_datetime_operation(%DateTimeOperation{operation: :truncate} = operation, _selecto) do
+    if temporal_conversion_requested?(operation.options) do
+      unsupported_datetime(operation)
+    else
+      {:ok, ["CAST(", truncate_sql(operation.part, operation.expression), " AS DATETIME)"]}
+    end
+  end
+
   def render_datetime_operation(%DateTimeOperation{} = operation, _selecto),
     do: unsupported_datetime(operation)
 
@@ -928,6 +938,24 @@ defmodule SelectoDBMariaDB.Dialect do
     Map.get(options, :epoch_storage) not in [nil, false] or
       Map.get(options, :timezone) not in [nil, ""]
   end
+
+  @truncate_formats %{
+    second: "%Y-%m-%d %H:%i:%s",
+    minute: "%Y-%m-%d %H:%i:00",
+    hour: "%Y-%m-%d %H:00:00",
+    day: "%Y-%m-%d",
+    month: "%Y-%m-01",
+    year: "%Y-01-01"
+  }
+
+  defp truncate_sql(:week, value),
+    do: ["DATE_SUB(DATE(", value, "), INTERVAL WEEKDAY(", value, ") DAY)"]
+
+  defp truncate_sql(:quarter, value),
+    do: ["MAKEDATE(YEAR(", value, "), 1) + INTERVAL (QUARTER(", value, ") - 1) QUARTER"]
+
+  defp truncate_sql(unit, value),
+    do: ["DATE_FORMAT(", value, ", '", Map.fetch!(@truncate_formats, unit), "')"]
 
   defp unsupported_datetime(operation) do
     {:error,
