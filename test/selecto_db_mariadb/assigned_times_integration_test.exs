@@ -84,13 +84,23 @@ defmodule SelectoDBMariaDB.AssignedTimesIntegrationTest do
     end
   end
 
-  test "an epoch column drops a part of its unit", %{connection: connection} do
-    for value <- [~U[2026-01-12 03:00:00.250900Z], "2026-01-12 03:00:00.250900"] do
-      assert :ok = write(connection, :insert, %{seconds: value})
-      assert stored(connection, :seconds) == @instant
-      assert :ok = write(connection, :insert, %{millis: value})
-      assert stored(connection, :millis) == ~U[2026-01-12 03:00:00.250Z]
+  test "an epoch column refuses a part of its unit", %{connection: connection} do
+    for {field, value, unit} <- [
+          {:seconds, ~U[2026-01-12 03:00:00.250Z], "seconds"},
+          {:seconds, "2026-01-12 03:00:00.250", "seconds"},
+          {:millis, ~U[2026-01-12 03:00:00.250900Z], "milliseconds"},
+          {:millis, "2026-01-12 03:00:00.250900", "milliseconds"}
+        ] do
+      assert {:error, %Selecto.Error{type: :invalid_value, message: message}} =
+               connection |> operation(:insert, %{field => value}) |> run(connection, [])
+
+      assert {field, message =~ "whole #{unit}"} == {field, true}
     end
+
+    assert :ok = write(connection, :insert, %{seconds: ~U[2026-01-12 03:00:00.000Z]})
+    assert stored(connection, :seconds) == @instant
+    assert :ok = write(connection, :insert, %{millis: ~U[2026-01-12 03:00:00.250Z]})
+    assert stored(connection, :millis) == ~U[2026-01-12 03:00:00.250Z]
   end
 
   test "text that is no date or time is refused", %{connection: connection} do
