@@ -15,6 +15,13 @@ defmodule SelectoUpdato.GovernedWrite do
     authorization
   end
 
+  # Other tests of the suite write through SelectoUpdato, which calls this.
+  def execute(selecto, write, opts) do
+    with {:ok, authorization} <- Authorization.issue(write) do
+      Selecto.Write.execute(selecto, write, Keyword.put(opts, :authorization, authorization))
+    end
+  end
+
   def prepared(write, context) do
     with {:ok, authorization} <- Authorization.issue(write) do
       {:ok, write, context, authorization}

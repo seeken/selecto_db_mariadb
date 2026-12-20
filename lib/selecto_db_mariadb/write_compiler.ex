@@ -222,7 +222,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
     with {:ok, assignments} <- compile_assignments(command.assignments, opts),
          :ok <- require_assignments(assignments, :update),
          {:ok, predicate} <-
-           compile_predicate(command.predicate, opts, assignment_parameter_count(assignments)),
+           compile_command_predicate(command, opts, assignment_parameter_count(assignments)),
          {:ok, guards} <- compile_foreign_key_guards(command.metadata, assignments),
          {:ok, returning} <- compile_returning(command.returning) do
       {columns, values, assignment_params} = assignment_parts(assignments)
@@ -250,7 +250,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   defp compile_delete(command, opts) do
     opts = with_field_types(opts, command.metadata)
 
-    with {:ok, predicate} <- compile_predicate(command.predicate, opts, 0),
+    with {:ok, predicate} <- compile_command_predicate(command, opts, 0),
          {:ok, returning} <- compile_returning(command.returning) do
       {:ok,
        %{
@@ -613,13 +613,24 @@ defmodule SelectoDBMariaDB.WriteCompiler do
        "AND #{tenant_text})", [value | tenant_params]}
   end
 
+  defp compile_command_predicate(%Command{predicate: predicate}, opts, offset),
+    do: compile_predicate(predicate, predicate_scope(predicate, opts), offset)
+
+  # The caller's own conditions (`metadata.caller_predicates`) keep the column's
+  # collation, as in a read, beside the host's on the same column.
+  defp predicate_scope(predicate, opts) do
+    if predicate in Keyword.get(opts, :caller_predicates, []),
+      do: Keyword.put(opts, :exact_fields, []),
+      else: opts
+  end
+
   defp compile_predicate_list([], _separator, _opts, _offset),
     do: {:error, Error.new(:invalid_predicate, "boolean predicate groups must not be empty")}
 
   defp compile_predicate_list(predicates, separator, opts, offset) do
     predicates
     |> Enum.reduce_while({:ok, [], [], offset}, fn predicate, {:ok, texts, params, next} ->
-      case compile_predicate(predicate, opts, next) do
+      case compile_predicate(predicate, predicate_scope(predicate, opts), next) do
         {:ok, compiled} ->
           {:cont,
            {:ok, [compiled.text | texts], params ++ compiled.params,
@@ -795,6 +806,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
 
     opts
     |> Keyword.put(:exact_fields, exact)
+    |> Keyword.put(:caller_predicates, Map.get(metadata, :caller_predicates, []))
     |> Keyword.put(:timestamp_fields, timestamps)
   end
 

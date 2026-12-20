@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A write that a query limits compares text in the query's ordinary filters under
+  the column's collation, as the query does. Only the host's limits and the tenant
+  compare it as it is stored. Needs the `selecto` release that tells them apart;
+  with an older one, every filter on those columns compares as before.
 - The lock file takes `decimal` 3.2.1, which fixes
   [EEF-CVE-2026-137152](https://osv.dev/vulnerability/EEF-CVE-2026-137152): a long
   text could stall the parser. A host's own lock file decides for the host, so
