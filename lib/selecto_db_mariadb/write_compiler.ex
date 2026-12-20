@@ -600,18 +600,26 @@ defmodule SelectoDBMariaDB.WriteCompiler do
     alias_name = quote_identifier("selecto_fk_parent")
     tenant_column = "#{alias_name}.#{quote_identifier(tenant_field)}"
 
-    {tenant_text, tenant_params} =
+    scope =
       if mode,
         do:
-          {"(#{tenant_column} = ? AND #{server_binary(tenant_column, mode)}" <>
-             "#{utf8mb4_bytes(tenant_column, mode)} = CAST(? AS BINARY)#{server_close(mode)})",
-           [tenant, exact_bind(tenant)]},
-        else: {"#{tenant_column} = ?", [tenant]}
+          "(#{tenant_column} = ? AND #{server_binary(tenant_column, mode)}" <>
+            "#{utf8mb4_bytes(tenant_column, mode)} = CAST(? AS BINARY)#{server_close(mode)})",
+        else: "#{tenant_column} = ?"
+
+    tenants = List.wrap(tenant)
+    tenant_text = tenants |> Enum.map(fn _tenant -> scope end) |> any_of()
+
+    tenant_params =
+      if mode, do: Enum.flat_map(tenants, &[&1, exact_bind(&1)]), else: tenants
 
     {"EXISTS (SELECT 1 FROM #{quote_relation(relation)} AS #{alias_name} " <>
        "WHERE #{alias_name}.#{quote_identifier(target_field)} = ? " <>
        "AND #{tenant_text})", [value | tenant_params]}
   end
+
+  defp any_of([text]), do: text
+  defp any_of(texts), do: "(#{Enum.join(texts, " OR ")})"
 
   defp compile_command_predicate(%Command{predicate: predicate}, opts, offset),
     do: compile_predicate(predicate, predicate_scope(predicate, opts), offset)

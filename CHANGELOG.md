@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Security: the tenant guard of a reference takes a list of tenants, so that a write
+  under a limit such as `{"tenant_id", {:in, [7, 8]}}` cannot refer to another
+  tenant's row. Needs the `selecto` release that sends the list.
 - A write that a query limits compares text in the query's ordinary filters under
   the column's collation, as the query does. Only the host's limits and the tenant
   compare it as it is stored. Needs the `selecto` release that tells them apart;

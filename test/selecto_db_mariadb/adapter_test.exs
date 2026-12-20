@@ -340,6 +340,15 @@ defmodule SelectoDBMariaDB.AdapterTest do
              "WHERE `id` = ? AND EXISTS (SELECT 1 FROM `projects` AS `selecto_fk_parent` " <>
                "WHERE `selecto_fk_parent`.`id` = ? AND `selecto_fk_parent`.`tenant_id` = ?)"
 
+    several = %{insert | metadata: %{foreign_key_guards: [%{guard | tenant_value: [7, 8]}]}}
+
+    assert {:ok, %Preview{statements: [%{text: sql, params: [80, 80, 7, 8]}]}} =
+             SelectoDBMariaDB.Adapter.preview_write(:unused, several, [])
+
+    assert sql =~
+             "`id` = ? AND (`selecto_fk_parent`.`tenant_id` = ? OR " <>
+               "`selecto_fk_parent`.`tenant_id` = ?))"
+
     base = Map.drop(guard, [:tenant_field, :tenant_value, :tenant_exact])
 
     for invalid <- [
