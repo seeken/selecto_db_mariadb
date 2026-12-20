@@ -440,6 +440,19 @@ defmodule SelectoDBMariaDB.Dialect do
      ]}
   end
 
+  # A cast to DATETIME ignores an offset at the end of the text.
+  def render_computed_value(
+        %{__struct__: Selecto.Dialect.ComputedValue, operation: :text_instant, expression: value},
+        _selecto
+      ),
+      do:
+        {:ok,
+         [
+           ["(CASE WHEN ", value, " REGEXP '[+-][0-9]{2}:[0-9]{2}$' THEN CONVERT_TZ("],
+           ["CAST(LEFT(", value, ", CHAR_LENGTH(", value, ") - 6) AS DATETIME(6)), "],
+           ["RIGHT(", value, ", 6), '+00:00') ELSE CAST(", value, " AS DATETIME(6)) END)"]
+         ]}
+
   def render_computed_value(
         %{
           __struct__: Selecto.Dialect.ComputedValue,

@@ -13,6 +13,13 @@
   [EEF-CVE-2026-137152](https://osv.dev/vulnerability/EEF-CVE-2026-137152): a long
   text could stall the parser. A host's own lock file decides for the host, so
   update `decimal` there too.
+- Breaking: updates and deletes compare dates and times as reads do, so they choose the rows that
+  a read of the same filter shows: values without an offset in the zone of the
+  enforced query, else the host's or UTC, and epoch columns with fractions
+  of a second. See the changelog of selecto, and review deletes.
+- Results change: a cast of text with an offset, such as
+  `2026-03-08T15:30:00+09:00`, to `utc_datetime` gives its UTC time. MariaDB's
+  own cast ignores the offset.
 - Support `date_trunc` (`Selecto.Expr.date_trunc/2`), returning a `DATETIME`. A
   named time zone is refused.
 - A number in a JSON path names an array element or an object key, whichever the

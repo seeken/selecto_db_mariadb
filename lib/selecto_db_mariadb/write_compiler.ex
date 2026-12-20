@@ -2,6 +2,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   @moduledoc false
   @adapter SelectoDBMariaDB.Adapter
 
+  alias Selecto.SQL.TypedParam
   alias Selecto.Write.{Batch, Command, Error, Preview}
 
   @spec preview(Command.t() | Batch.t(), keyword()) ::
@@ -870,6 +871,12 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   defp field_name({:field, field}), do: field
   defp field_name(field), do: field
   defp cast_assignment(text, _field, _opts), do: text
+
+  defp parameter(%TypedParam{value: value} = typed, offset) do
+    with {:ok, compiled} <- parameter(value, offset) do
+      {:ok, %{compiled | text: typed |> TypedParam.sql(compiled.text) |> IO.iodata_to_binary()}}
+    end
+  end
 
   defp parameter(value, _offset), do: {:ok, %{text: "?", params: [value]}}
 

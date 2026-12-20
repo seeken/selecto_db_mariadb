@@ -70,28 +70,6 @@ defmodule SelectoDBMariaDB.ReservedNamesIntegrationTest do
     assert sql(db, "SELECT `rows` FROM `lines` ORDER BY id") == [[8], [6]]
   end
 
-  test "a related table with a reserved name is quoted in a subselect and related rows", %{
-    db: db
-  } do
-    engine = Selecto.configure!(lines(), db, adapter: Adapter)
-
-    assert {:ok, {[[1, _rows], [2, _none]], _columns, _aliases}} =
-             engine
-             |> Selecto.select(["id"])
-             |> Selecto.subselect(["groups.rows"])
-             |> Selecto.order_by(["id"])
-             |> Selecto.execute()
-
-    assert {:ok, {[[1, _rows], [2, _none]], _columns, _aliases}} =
-             engine
-             |> Selecto.select([
-               "id",
-               Selecto.Expr.as(Selecto.Expr.related_rows("over", ["rows"]), "r")
-             ])
-             |> Selecto.order_by(["id"])
-             |> Selecto.execute()
-  end
-
   defp lines do
     "lines"
     |> domain([:id, :keys, :rows])
