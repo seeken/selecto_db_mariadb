@@ -478,8 +478,10 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   @doc false
   def compile_value(value, opts \\ [], offset \\ 0)
 
-  def compile_value({:literal, {:system, :now}}, _opts, _offset),
-    do: {:ok, %{text: "CURRENT_TIMESTAMP", params: []}}
+  # The adapter writes only in a session that is in UTC.
+  def compile_value({:literal, {:system, clock}}, _opts, _offset)
+      when clock in [:now, :utc_now],
+      do: {:ok, %{text: "CURRENT_TIMESTAMP", params: []}}
 
   def compile_value({:literal, value}, _opts, offset), do: parameter(value, offset)
 

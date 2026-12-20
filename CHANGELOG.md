@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Breaking: a date or time assigned to an epoch column is stored as an epoch.
+  Before, its digits were stored, such as `20260112030000`.
+  `docs/read_clocks.md` of selecto says how to find and repair such rows.
+- Writes accept a time with an offset, and a `DateTime` in another zone, which failed before.
 - Security: the tenant guard of a reference takes a list of tenants, so that a write
   under a limit such as `{"tenant_id", {:in, [7, 8]}}` cannot refer to another
   tenant's row. Needs the `selecto` release that sends the list.
