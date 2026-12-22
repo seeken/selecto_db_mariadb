@@ -32,6 +32,16 @@
   `{"a":{"0":7}}` the whole object, because MariaDB treats a single value as the
   first element of an array. A path may start with an index, as in `$[0].name`,
   which was refused.
+- `execute/4` ends within its `:timeout` on every connection, and the adapter
+  declares `supports?(:execute_timeout)`: every statement gets it as `max_statement_time`,
+  so the connection and the host's transaction stay. A held connection whose
+  statement did not end closes, and its transaction is rolled back. Before, a
+  timeout did nothing on a held connection, and elsewhere left the statement
+  running on the server. Writes honour an explicit `:timeout` too.
+- Security: an update under a scope is refused (`:query_rule_not_evaluable`) and
+  rolled back when it wrote another number of rows than it had locked. A row that
+  came to match in between was not checked.
+- `in_transaction?/1`: whether the caller holds a transaction on its connection.
 - Normalize public read refusals to `%Selecto.Error{code, type, details}` and
   support opaque rollback reasons from the core transaction boundary. Native
   call sites use the core 0.6 `configure!/3` constructor; lazy read failures

@@ -70,4 +70,33 @@ defmodule SelectoDBMariaDB.SessionCheckTest do
   test "an unexpected row shape is refused" do
     assert refused(["UTC"]) == :session
   end
+
+  test "a deadline becomes the server's limit for the one statement" do
+    alias SelectoDBMariaDB.{Adapter, Session}
+
+    opts = Session.timed(self(), [timeout: 5_000], true)
+
+    assert Adapter.statement("UPDATE t SET a = 1", opts) =~
+             ~r/, max_statement_time=(4\.\d{3}|5\.000) FOR UPDATE/
+
+    assert Adapter.statement("SELECT 1",
+             selecto_deadline: System.monotonic_time(:millisecond) - 1
+           ) =~
+             ", max_statement_time=0.001 FOR SELECT"
+
+    refute Adapter.statement("SELECT 1", timeout: 5_000) =~ "max_statement_time"
+
+    assert Session.timed(self(), [], true)[:timeout] == 15_000
+    assert Session.timed(%DBConnection{}, [], true) == []
+    assert Session.timed(self(), [timeout: :infinity], true) == [timeout: :infinity]
+  end
+
+  test "the adapter declares its timeout and refuses to guess a transaction" do
+    alias SelectoDBMariaDB.Adapter
+
+    assert Adapter.supports?(:execute_timeout)
+    refute Adapter.in_transaction?(self())
+    refute Adapter.in_transaction?(:pool)
+    refute Adapter.in_transaction?(%{adapter: Adapter, connection: self()})
+  end
 end

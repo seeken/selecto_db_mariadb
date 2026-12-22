@@ -241,7 +241,8 @@ defmodule SelectoDBMariaDB.InsertAdmission do
   # predicate); after it they are re-read by those keys under the scope, so
   # an update that assigns a scoped column, a BEFORE UPDATE trigger and a
   # generated column all decide on what MariaDB stored. Every locked row must
-  # still match, else `query_rule_violation` and the transaction rolls back.
+  # still match, else `query_rule_violation` and the transaction rolls back. An
+  # UPDATE that wrote another number of rows is refused as not evaluable.
   # The key must be the table's whole single-column primary key (an enforced
   # NOT NULL unique key: a decoy row cannot share it); the table must be
   # InnoDB (a view or a non-transactional engine is refused).
@@ -297,13 +298,22 @@ defmodule SelectoDBMariaDB.InsertAdmission do
 
   def before_update(_connection, _command, _execute, _opts), do: {:ok, nil}
 
-  def after_update(_connection, _command, nil, _execute, _opts), do: :ok
-  def after_update(_connection, _command, [], _execute, _opts), do: :ok
+  # The UPDATE's own count says whether it wrote the locked rows and no others
+  # (MyXQL always counts matched rows): a row that came to match in between was
+  # never locked, and the re-read by key would not see it.
+  def after_update(_connection, _command, nil, _affected, _execute, _opts), do: :ok
+
+  def after_update(_connection, _command, keys, affected, _execute, _opts)
+      when affected != length(keys),
+      do: denied(:query_rule_not_evaluable)
+
+  def after_update(_connection, _command, [], _affected, _execute, _opts), do: :ok
 
   def after_update(
         connection,
         %Command{metadata: %{post_image: %{predicate: predicate, key: [key]}}} = command,
         keys,
+        _affected,
         execute,
         opts
       ) do

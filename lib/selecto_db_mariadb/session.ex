@@ -56,6 +56,14 @@ defmodule SelectoDBMariaDB.Session do
   # and are not used for transactions Selecto owns.
   @commit "COMMIT AND NO CHAIN NO RELEASE"
   @rollback "ROLLBACK AND NO CHAIN NO RELEASE"
+  @not_ended "Selecto could not end its transaction"
+
+  # The server ends a statement that carries its own time limit. The client waits
+  # this much longer, so only a server that does not answer costs the connection.
+  @client_grace 1_000
+  @default_timeout 15_000
+  # MAX_EXECUTION_TIME takes no more.
+  @longest_limit 4_294_967_295
 
   @lock_probe_relation "selecto_lock_probe_absent.selecto_lock_probe_absent"
   @visible_tables "SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.TABLES " <>
@@ -336,9 +344,11 @@ defmodule SelectoDBMariaDB.Session do
   defp lock_probe(conn, relation, opts) do
     statement = "SELECT 1 FROM #{relation} AS selecto_lock_probe WHERE FALSE"
 
-    case MyXQL.prepare(conn, "", statement, Keyword.take(opts, [:timeout])) do
+    driver_opts = Keyword.take(opts, [:timeout])
+
+    case driver(conn, fn -> MyXQL.prepare(conn, "", statement, driver_opts) end) do
       {:ok, query} ->
-        _ = MyXQL.close(conn, query, Keyword.take(opts, [:timeout]))
+        _ = driver(conn, fn -> MyXQL.close(conn, query, driver_opts) end)
         :none
 
       {:error, %MyXQL.Error{mysql: %{code: 1100}}} ->
@@ -356,7 +366,9 @@ defmodule SelectoDBMariaDB.Session do
   end
 
   defp probe_visible(conn, opts) do
-    case MyXQL.query(conn, @visible_tables, [], Keyword.take(opts, [:timeout])) do
+    driver_opts = Keyword.take(opts, [:timeout])
+
+    case driver(conn, fn -> MyXQL.query(conn, @visible_tables, [], driver_opts) end) do
       {:ok, %MyXQL.Result{rows: []}} ->
         :none
 
@@ -454,7 +466,7 @@ defmodule SelectoDBMariaDB.Session do
     :ok
   end
 
-  def fail_transaction(conn), do: close_held(conn)
+  def fail_transaction(conn), do: close_held(conn, @not_ended)
 
   @doc false
   # `fun` gets a connection DBConnection treats as inside a transaction, so
@@ -496,6 +508,143 @@ defmodule SelectoDBMariaDB.Session do
   def owned?(%DBConnection{conn_ref: ref}), do: Process.get({__MODULE__, :owned, ref}) != nil
 
   @doc false
+  # The options of one adapter call, with the moment its statements must end
+  # (`selecto_deadline`) and the moment the client gives up (`selecto_cut_at`).
+  # `limited?` says whether the statement will carry a limit of the server's. On a
+  # pool the driver's 15 seconds apply when the caller asked for nothing else. A
+  # connection the caller holds has the limit of its own checkout then.
+  def timed(conn, opts, limited?) do
+    held? = is_struct(conn, DBConnection)
+
+    timeout =
+      case Keyword.get(opts, :timeout) do
+        nil when not held? ->
+          @default_timeout
+
+        timeout when is_integer(timeout) ->
+          if opts[:selecto_default_timeout] == true and not held?,
+            do: min(timeout, @default_timeout),
+            else: timeout
+
+        _none ->
+          nil
+      end
+
+    if timeout do
+      deadline = now() + max(timeout, 0)
+      grace = if limited?, do: @client_grace, else: 0
+
+      Keyword.merge(opts,
+        timeout: timeout,
+        selecto_deadline: deadline,
+        selecto_cut_at: deadline + grace
+      )
+    else
+      opts
+    end
+  end
+
+  @doc false
+  # The server's limit for a statement sent now, in milliseconds, or nil.
+  def time_left(opts) do
+    case Keyword.get(opts, :selecto_deadline) do
+      nil -> nil
+      deadline -> (deadline - now()) |> max(1) |> min(@longest_limit)
+    end
+  end
+
+  @doc false
+  # DBConnection ignores a per-call timeout on a connection the caller holds, so
+  # driver/3 enforces the call's own there. The nearest of nested limits stands.
+  def within_deadline(%DBConnection{conn_ref: ref}, opts, fun) do
+    key = {__MODULE__, :cut_at, ref}
+    outer = Process.get(key)
+
+    case cut_at(opts) do
+      nil ->
+        fun.()
+
+      cut_at ->
+        Process.put(key, min(outer || cut_at, cut_at))
+
+        try do
+          fun.()
+        after
+          if outer, do: Process.put(key, outer), else: Process.delete(key)
+        end
+    end
+  end
+
+  defp cut_at(opts) do
+    case {Keyword.get(opts, :selecto_cut_at), Keyword.get(opts, :timeout)} do
+      {nil, timeout} when is_integer(timeout) -> now() + max(timeout, 0)
+      {cut_at, _timeout} -> cut_at
+    end
+  end
+
+  @doc false
+  # One driver call on `conn`. Under within_deadline/3 it runs in a process of its
+  # own, which is killed when the time is up. Its reply would then be read as the
+  # next statement's, so the connection closes, and the holder's transaction with
+  # it. `least` is what an ending gets even when no time is left: a statement that
+  # finished in time does not cost the connection.
+  def driver(conn, fun, least \\ 0)
+
+  def driver(%DBConnection{conn_ref: ref} = conn, fun, least) do
+    case Process.get({__MODULE__, :cut_at, ref}) do
+      nil -> fun.()
+      cut_at -> cut_off(conn, fun, max(cut_at - now(), least))
+    end
+  end
+
+  # A pool, on which the driver enforces its own timeout.
+  def driver(_pool, fun, _least), do: fun.()
+
+  defp cut_off(conn, fun, timeout) do
+    caller = self()
+    reply = make_ref()
+    callers = [caller | Process.get(:"$callers", [])]
+
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        Process.put(:"$callers", callers)
+        send(caller, {reply, attempt(fun)})
+      end)
+
+    receive do
+      {^reply, result} ->
+        Process.demonitor(monitor, [:flush])
+        finish(result)
+
+      {:DOWN, ^monitor, :process, ^pid, _reason} ->
+        cut(conn, "statement ended without a reply")
+    after
+      timeout ->
+        Process.exit(pid, :kill)
+
+        # Nothing may still be using the connection when it closes.
+        receive do
+          {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+        end
+
+        receive do
+          {^reply, _late} -> :ok
+        after
+          0 -> :ok
+        end
+
+        cut(conn, "statement exceeded its timeout")
+    end
+  end
+
+  defp cut(conn, message) do
+    close_held(conn, message)
+    {:error, DBConnection.ConnectionError.exception(message)}
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  @doc false
   # One connection for `fun`, without DBConnection.run/3's status comparison:
   # that closes a connection whose status changed, and the first InnoDB access
   # at autocommit=0 changes it, taking the host's connection, its locks and
@@ -509,10 +658,10 @@ defmodule SelectoDBMariaDB.Session do
 
   # A connection the caller holds: it cannot go on holding what could not be
   # undone, so it closes under the caller, whose next statement says so.
-  def checkout(%DBConnection{} = conn, fun, _opts) do
-    case fun.(conn) do
+  def checkout(%DBConnection{} = conn, fun, opts) do
+    case within_deadline(conn, opts, fn -> fun.(conn) end) do
       {:selecto_session_close, value} ->
-        close_held(conn)
+        close_held(conn, @not_ended)
         finish(value)
 
       value ->
@@ -536,7 +685,7 @@ defmodule SelectoDBMariaDB.Session do
               throw({ref, value})
           end
         end,
-        Keyword.take(opts, [:timeout, :queue_timeout, :queue_target, :queue_interval])
+        checkout_opts(opts)
       )
     catch
       :throw, {^ref, value} ->
@@ -554,9 +703,17 @@ defmodule SelectoDBMariaDB.Session do
     end
   end
 
-  defp close_held(%DBConnection{pool_ref: pool_ref}) do
-    error = DBConnection.ConnectionError.exception("Selecto could not end its transaction")
-    _ = DBConnection.Holder.disconnect(pool_ref, error)
+  defp checkout_opts(opts) do
+    taken = Keyword.take(opts, [:timeout, :queue_timeout, :queue_target, :queue_interval])
+
+    case Keyword.get(opts, :selecto_cut_at) do
+      nil -> taken
+      cut_at -> Keyword.put(taken, :timeout, max(cut_at - now(), 0))
+    end
+  end
+
+  defp close_held(%DBConnection{pool_ref: pool_ref}, message) do
+    _ = DBConnection.Holder.disconnect(pool_ref, DBConnection.ConnectionError.exception(message))
     :ok
   end
 
@@ -566,7 +723,8 @@ defmodule SelectoDBMariaDB.Session do
   defp finish(value), do: value
 
   defp text(conn, statement, opts) do
-    MyXQL.query(conn, statement, [], [query_type: :text] ++ Keyword.take(opts, [:timeout]))
+    opts = [query_type: :text] ++ Keyword.take(opts, [:timeout])
+    driver(conn, fn -> MyXQL.query(conn, statement, [], opts) end, @client_grace)
   end
 
   defp sanitize(reason), do: SelectoDBMariaDB.Adapter.sanitize_error(reason)
@@ -615,12 +773,11 @@ defmodule SelectoDBMariaDB.Session do
   end
 
   defp state_row(conn, opts) do
-    case MyXQL.query(
-           conn,
-           SelectoDBMariaDB.Adapter.statement(@query),
-           [],
-           [query_type: :text] ++ Keyword.take(opts, [:timeout])
-         ) do
+    opts = [query_type: :text] ++ Keyword.take(opts, [:timeout])
+
+    case driver(conn, fn ->
+           MyXQL.query(conn, SelectoDBMariaDB.Adapter.statement(@query), [], opts)
+         end) do
       {:ok, %MyXQL.Result{rows: [row]}} -> {:ok, row}
       {:ok, _result} -> {:ok, nil}
       {:error, reason} -> {:error, sanitize(reason)}
@@ -665,12 +822,9 @@ defmodule SelectoDBMariaDB.Session do
 
   def not_cut(conn, warnings, opts) do
     if Selecto.Executor.selecto_read?(opts) and not host_text?(opts) do
-      case MyXQL.query(
-             conn,
-             "SHOW WARNINGS",
-             [],
-             [query_type: :text] ++ Keyword.take(opts, [:timeout])
-           ) do
+      driver_opts = [query_type: :text] ++ Keyword.take(opts, [:timeout])
+
+      case driver(conn, fn -> MyXQL.query(conn, "SHOW WARNINGS", [], driver_opts) end) do
         {:ok, %MyXQL.Result{rows: rows}} ->
           if warnings >= @warning_cap or length(rows) < warnings or
                Enum.any?(rows, &(Enum.at(&1, 1) in @cut_warnings)),

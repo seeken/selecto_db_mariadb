@@ -170,6 +170,15 @@ defmodule SelectoDBMariaDB.Adapter do
   def rollback(connection, reason), do: DBConnection.rollback(connection, reason)
 
   @impl true
+  # Whether the caller already holds a transaction on this connection. One on a
+  # connection of a pool is nobody's here.
+  def in_transaction?(%{adapter: _adapter, connection: connection}),
+    do: in_transaction?(connection)
+
+  def in_transaction?(%DBConnection{} = connection), do: DBConnection.status(connection) != :idle
+  def in_transaction?(_connection), do: false
+
+  @impl true
   # A transaction Selecto owns ends through Session.owned_transaction/3, never
   # through MyXQL.transaction/3: MyXQL sends a bare COMMIT or ROLLBACK, which
   # obeys the host's completion_type.
@@ -244,10 +253,15 @@ defmodule SelectoDBMariaDB.Adapter do
   defp transaction_result(result), do: result
 
   # Each call first verifies the session (SelectoDBMariaDB.Session) on the
-  # connection that then runs the statement.
+  # connection that then runs the statement. All of it ends within `:timeout`
+  # (Session.timed/3): the server stops the statement, and a connection whose
+  # statement it does not stop closes, one the caller holds too.
   defp execute_direct(connection, query, params, opts) do
     if dependency_available?() do
       with :ok <- require_binary_protocol(opts) do
+        # The server stops any statement (statement/2).
+        opts = Session.timed(connection, opts, true)
+
         route(
           connection,
           query,
@@ -700,7 +714,9 @@ defmodule SelectoDBMariaDB.Adapter do
     with :ok <- require_binary_protocol(opts) do
       connection = resolve_connection(connection)
 
-      case MyXQL.query(connection, statement(query, opts), params, opts) do
+      statement = statement(query, opts)
+
+      case Session.driver(connection, fn -> MyXQL.query(connection, statement, params, opts) end) do
         {:ok, result} ->
           # A stored value outside the supported range is a typed error
           # (SelectoDBMariaDB.StoredValues).
@@ -925,6 +941,8 @@ defmodule SelectoDBMariaDB.Adapter do
         # UUID columns are text or MariaDB's native UUID type, both written in
         # the string form: filters bind the string, not the 16-byte binary.
         :uuid_text_storage,
+        # execute/4 ends within `:timeout` on a pool and on a held connection.
+        :execute_timeout,
         # WITH ROLLUP returns no grand total on empty input; Selecto adds it
         # (Selecto.Builder.Sql.RollupTotal) as PostgreSQL returns it.
         :rollup_without_empty_total,
@@ -1031,9 +1049,11 @@ defmodule SelectoDBMariaDB.Adapter do
   """
   @impl Selecto.DB.WriteAdapter
   def execute_write_unsafe(connection, %Command{} = command, opts) do
+    opts = Session.timed(connection, opts, true)
+
     with :ok <- Command.validate(command),
          :ok <- Selecto.SQL.ParamValues.write_refusal(command, @write_rules, :mariadb, opts) do
-      with_write_transaction(connection, [command.relation], fn tx, mode ->
+      with_write_transaction(connection, [command.relation], opts, fn tx, mode ->
         with {:ok, _session} <- verify_write_session(tx, mode),
              {:ok, result} <- execute_write_command(tx, command, opts) do
           {:ok, result}
@@ -1043,11 +1063,13 @@ defmodule SelectoDBMariaDB.Adapter do
   end
 
   def execute_write_unsafe(connection, %Batch{} = batch, opts) do
+    opts = Session.timed(connection, opts, true)
+
     with :ok <- Batch.validate(batch),
          :ok <- Selecto.SQL.ParamValues.write_refusal(batch, @write_rules, :mariadb, opts) do
       relations = Enum.map(batch.commands, & &1.relation)
 
-      with_write_transaction(connection, relations, fn tx, mode ->
+      with_write_transaction(connection, relations, opts, fn tx, mode ->
         with {:ok, _session} <- verify_write_session(tx, mode) do
           opts =
             opts
@@ -1168,7 +1190,14 @@ defmodule SelectoDBMariaDB.Adapter do
              opts
            ),
          :ok <-
-           InsertAdmission.after_update(connection, command, locked, &execute_unchecked/4, opts) do
+           InsertAdmission.after_update(
+             connection,
+             command,
+             locked,
+             affected_rows,
+             &execute_unchecked/4,
+             opts
+           ) do
       {:ok,
        %Result{
          operation: command.operation,
@@ -1246,7 +1275,9 @@ defmodule SelectoDBMariaDB.Adapter do
 
   # Savepoint statements of a write (text protocol; fixed statement text).
   defp control_statement(connection, sql) do
-    case MyXQL.query(connection, sql, [], query_type: :text) do
+    case Session.driver(connection, fn ->
+           MyXQL.query(connection, sql, [], query_type: :text)
+         end) do
       {:ok, _result} -> :ok
       {:error, reason} -> {:error, sanitize_error(reason)}
     end
@@ -1288,29 +1319,34 @@ defmodule SelectoDBMariaDB.Adapter do
   # transaction even before its first statement (items 29, 42): the write
   # takes a savepoint there too, never BEGIN/COMMIT (which would commit the
   # host's work, item 39).
-  defp with_write_transaction(%DBConnection{} = connection, relations, fun) do
-    case {DBConnection.status(connection), implicit_transaction(connection)} do
-      {:transaction, _} -> with_savepoint(connection, &fun.(&1, :host))
-      {_idle, {:ok, true}} -> with_savepoint(connection, &fun.(&1, :host))
-      {_idle, {:ok, false}} -> owned_write(connection, relations, fun)
-      {_idle, {:error, reason}} -> {:error, write_error(:transaction_failed, reason)}
-    end
+  defp with_write_transaction(%DBConnection{} = connection, relations, opts, fun) do
+    Session.within_deadline(connection, opts, fn ->
+      case {DBConnection.status(connection), implicit_transaction(connection)} do
+        {:transaction, _} -> with_savepoint(connection, &fun.(&1, :host))
+        {_idle, {:ok, true}} -> with_savepoint(connection, &fun.(&1, :host))
+        {_idle, {:ok, false}} -> owned_write(connection, relations, opts, fun)
+        {_idle, {:error, reason}} -> {:error, write_error(:transaction_failed, reason)}
+      end
+    end)
   end
 
   # A pid or pool: the checkout is Selecto's, so a transaction on it is one
   # nobody here holds. Beginning over it would be an implicit commit or a
   # rollback of the host's work, so the write refuses without a statement
   # (as PostgreSQL does).
-  defp with_write_transaction(connection, relations, fun),
-    do: owned_write(connection, relations, fun)
+  defp with_write_transaction(connection, relations, opts, fun),
+    do: owned_write(connection, relations, opts, fun)
 
-  defp owned_write(connection, relations, fun) do
+  defp owned_write(connection, relations, opts, fun) do
     connection
-    |> Session.checkout(fn checked_out ->
-      if DBConnection.status(checked_out) == :idle,
-        do: with_managed_transaction(checked_out, relations, fun),
-        else: {:error, unowned_transaction()}
-    end)
+    |> Session.checkout(
+      fn checked_out ->
+        if DBConnection.status(checked_out) == :idle,
+          do: with_managed_transaction(checked_out, relations, fun),
+          else: {:error, unowned_transaction()}
+      end,
+      opts
+    )
     |> case do
       {:ok, result} -> {:ok, result}
       {:error, %Error{} = error} -> {:error, error}
@@ -1367,7 +1403,11 @@ defmodule SelectoDBMariaDB.Adapter do
   # Neither answer is safe to guess: a savepoint outside a transaction undoes
   # nothing, and BEGIN inside one commits it.
   defp implicit_transaction(connection) do
-    case MyXQL.query(connection, "SELECT @@session.autocommit", [], query_type: :text) do
+    query = "SELECT @@session.autocommit"
+
+    case Session.driver(connection, fn ->
+           MyXQL.query(connection, query, [], query_type: :text)
+         end) do
       {:ok, %MyXQL.Result{rows: [[autocommit]]}} -> {:ok, autocommit in [0, "0"]}
       {:ok, _unreadable} -> {:error, :session_unreadable}
       {:error, _} = error -> error
@@ -1376,7 +1416,10 @@ defmodule SelectoDBMariaDB.Adapter do
 
   defp with_savepoint(connection, fun) do
     name = "selecto_write_#{Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)}"
-    query = &MyXQL.query(connection, &1, [], query_type: :text)
+
+    query = fn sql ->
+      Session.driver(connection, fn -> MyXQL.query(connection, sql, [], query_type: :text) end)
+    end
 
     case query.("SAVEPOINT #{name}") do
       {:ok, _} ->
@@ -1664,7 +1707,19 @@ defmodule SelectoDBMariaDB.Adapter do
 
     if String.starts_with?(query, @no_subquery_cache),
       do: query,
-      else: @no_subquery_cache <> read_pins(opts) <> " FOR " <> query
+      else: @no_subquery_cache <> read_pins(opts) <> time_limit(opts) <> " FOR " <> query
+  end
+
+  # The server's own limit, in seconds, for this statement only.
+  defp time_limit(opts) do
+    case Session.time_left(opts) do
+      nil ->
+        ""
+
+      ms ->
+        thousandths = ms |> rem(1_000) |> to_string() |> String.pad_leading(3, "0")
+        ", max_statement_time=#{div(ms, 1_000)}.#{thousandths}"
+    end
   end
 
   defp read_pins(opts) do

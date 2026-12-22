@@ -189,4 +189,29 @@ defmodule SelectoDBMariaDB.InsertAdmissionTest do
     other = {:error, %Selecto.Error{type: :query_error, message: "x", details: %{code: 1062}}}
     assert InsertAdmission.storage_error(command, other) == other
   end
+
+  test "an update that wrote other than the locked rows is not evaluable" do
+    {:ok, command} =
+      Command.new(%{
+        operation: :update,
+        relation: "items",
+        assignments: [assigned(:subject, "10")],
+        predicate: {:eq, {:field, :kind}, {:literal, "a"}},
+        metadata: %{
+          post_image: %{predicate: {:lt, {:field, :subject}, {:literal, "16"}}, key: ["id"]}
+        }
+      })
+
+    held = executor([{"SELECT COUNT(*) FROM `items`", {:ok, %{rows: [[2]]}}}])
+    settle = &InsertAdmission.after_update(:conn, command, &1, &2, held, [])
+
+    assert :ok = settle.([1, 2], 2)
+    assert :ok = settle.([], 0)
+    assert :ok = settle.(nil, 5)
+
+    # The re-read by key would pass: it cannot see the row that was not locked.
+    for {keys, affected} <- [{[1, 2], 3}, {[1, 2], 1}, {[], 1}] do
+      assert code(settle.(keys, affected)) == :query_rule_not_evaluable
+    end
+  end
 end

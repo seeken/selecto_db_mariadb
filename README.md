@@ -209,6 +209,11 @@ provides:
 - Tenant and site columns compare by their utf8mb4 bytes, whatever their
   collation or character set, so tenant `'t1'` never reaches `'T1'` or
   `'t1 '`. You do not need a `_bin` collation.
+- The adapter declares `supports?(:execute_timeout)`. A statement carries its
+  `:timeout` as the server's `max_statement_time`, for that statement only.
+  Without a `:timeout` a pool gets the driver's 15 seconds, and a connection you
+  hold only the limit of its own checkout. A statement that does not end on a
+  connection you hold closes it, which rolls your transaction back.
 - Strict-mode value errors are `:data_violation`. Deadlocks and lock wait
   timeouts are `:deadlock_detected` and `:lock_timeout`, and the caller may
   retry them. Zero or out-of-range stored dates fail the read as a query
