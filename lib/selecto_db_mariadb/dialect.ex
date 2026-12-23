@@ -100,8 +100,19 @@ defmodule SelectoDBMariaDB.Dialect do
   @impl true
   def render_json_extraction(%Extraction{} = fragment, _selecto) do
     extraction = json_at(column_ref(fragment), fragment.path, &key_path/1)
-    extraction = if fragment.as_text, do: ["JSON_UNQUOTE(", extraction, ")"], else: extraction
+    extraction = if fragment.as_text, do: json_text(extraction), else: extraction
     {:ok, cast_json(extraction, fragment.cast)}
+  end
+
+  # A JSON null is SQL NULL, where JSON_UNQUOTE alone gives the text "null".
+  defp json_text(value) do
+    [
+      "(CASE WHEN JSON_TYPE(",
+      value,
+      ") = 'NULL' THEN NULL ELSE JSON_UNQUOTE(",
+      value,
+      ") END)"
+    ]
   end
 
   @impl true
@@ -489,14 +500,7 @@ defmodule SelectoDBMariaDB.Dialect do
     if computed_expression?(expression) and Enum.all?(path, &computed_path_marker?/1) do
       extracted = json_at(expression, path, &bound_path/1)
 
-      {:ok,
-       [
-         "(CASE WHEN JSON_TYPE(",
-         extracted,
-         ") = 'NULL' THEN NULL ELSE JSON_UNQUOTE(",
-         extracted,
-         ") END)"
-       ]}
+      {:ok, json_text(extracted)}
     else
       invalid_computed_value(:json_text)
     end

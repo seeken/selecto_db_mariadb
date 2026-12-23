@@ -35,7 +35,10 @@ defmodule SelectoDBMariaDB.Adapter do
       governed_lookup?: true,
       default_mode: :natural,
       document_type: :text_search_document,
-      help: "MariaDB full-text search with natural-language, boolean, and query-expansion modes."
+      requires: :fulltext_index,
+      help:
+        "MariaDB full-text search with natural-language, boolean, and query-expansion modes. " <>
+          "It needs a FULLTEXT index on exactly the columns searched together."
     }
   end
 
@@ -802,6 +805,16 @@ defmodule SelectoDBMariaDB.Adapter do
       code: code,
       constraint: key
     })
+  end
+
+  # MATCH without an index on its columns.
+  def sanitize_error(%MyXQL.Error{mysql: %{code: 1191}}) do
+    Selecto.Error.query_error(
+      "MariaDB text search needs a FULLTEXT index on exactly the columns searched together",
+      nil,
+      [],
+      %{adapter: :mariadb, category: :fulltext_index_missing, code: 1191}
+    )
   end
 
   def sanitize_error(%MyXQL.Error{mysql: %{code: code}}) when is_integer(code) do

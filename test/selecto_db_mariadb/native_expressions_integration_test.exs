@@ -254,8 +254,7 @@ defmodule SelectoDBMariaDB.NativeExpressionsIntegrationTest do
 
       assert for([id, text, _] <- rows(query), text, into: %{}, do: {id, text}) == texts
 
-      # Extraction as text answers a JSON null with the text "null".
-      extracted = for [id, _, text] <- rows(query), text != nil and id != 9, do: {id, text}
+      extracted = for [id, _, text] <- rows(query), text != nil, do: {id, text}
       assert Map.new(extracted) == texts
 
       exists = Selecto.filter(query, Expr.json_path_exists("doc", dotted))

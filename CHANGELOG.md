@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Results change: a JSON null read as text, by a path (`"metadata.zone"`) or by
+  `json_extract_text`, is `nil`, as on PostgreSQL. Before, it was the text `"null"`,
+  which `{"metadata.zone", nil}` did not find.
+- Changed: a text search without the FULLTEXT index it needs fails with a message
+  that says so and the category `:fulltext_index_missing`, before `:database_error`.
+  `capability(:text_search)` has `requires: :fulltext_index`.
 - Fixed: `string_agg`, and the list column of a tagging join, run. Before, the
   delimiter was a parameter, which `GROUP_CONCAT ... SEPARATOR` does not take, and
   the server refused the statement.

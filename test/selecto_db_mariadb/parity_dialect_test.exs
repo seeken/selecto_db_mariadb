@@ -136,6 +136,36 @@ defmodule SelectoDBMariaDB.ParityDialectTest do
     end
   end
 
+  test "a JSON null extracted as text is NULL, as JSON it stays" do
+    extraction = %Selecto.Dialect.Json.Extraction{column: "doc", path: ["a"], as_text: true}
+    value = "JSON_EXTRACT(`doc`, '$.a')"
+    text = "(CASE WHEN JSON_TYPE(#{value}) = 'NULL' THEN NULL ELSE JSON_UNQUOTE(#{value}) END)"
+
+    assert {:ok, rendered} = Dialect.render_json_extraction(extraction, %{})
+    assert sql(rendered) == text
+
+    assert {:ok, rendered} = Dialect.render_json_extraction(%{extraction | cast: :integer}, %{})
+    assert sql(rendered) =~ text
+
+    assert {:ok, rendered} = Dialect.render_json_extraction(%{extraction | as_text: false}, %{})
+    assert sql(rendered) == value
+  end
+
+  test "text search says that it needs a FULLTEXT index" do
+    assert %{requires: :fulltext_index, help: help} =
+             SelectoDBMariaDB.Adapter.capability(:text_search)
+
+    assert help =~ "FULLTEXT index"
+
+    refused = %MyXQL.Error{message: "secret", mysql: %{code: 1191, name: nil}}
+
+    assert %Selecto.Error{details: %{category: :fulltext_index_missing, code: 1191}} =
+             error = SelectoDBMariaDB.Adapter.normalize_error(refused)
+
+    assert error.message =~ "FULLTEXT index"
+    refute inspect(error) =~ "secret"
+  end
+
   test "elapsed durations and period bounds retain dialect arithmetic and binds" do
     for {operation, divisor} <- [
           {:hours_between, "3600.0"},
