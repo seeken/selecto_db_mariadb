@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Security: a host's limit inside an `or` or `not` compares text as it is stored,
+  also when the caller filters by one of the same conditions. Before, an update or
+  delete could reach rows that differ from the limit in case, accents or trailing
+  spaces.
+- Results change: an insert that a query limits compares text in the query's
+  ordinary filters under the column's collation, as reads do. Before, it compared
+  them exactly and refused `"ACTIVE"` under the filter `"active"`. Needs the
+  `selecto` release that tells the caller's filters from the host's.
 - Breaking: a date or time assigned to an epoch column is stored as an epoch.
   Before, its digits were stored, such as `20260112030000`.
   `docs/read_clocks.md` of selecto says how to find and repair such rows.

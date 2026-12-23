@@ -223,7 +223,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
     with {:ok, assignments} <- compile_assignments(command.assignments, opts),
          :ok <- require_assignments(assignments, :update),
          {:ok, predicate} <-
-           compile_command_predicate(command, opts, assignment_parameter_count(assignments)),
+           compile_predicate(command.predicate, opts, assignment_parameter_count(assignments)),
          {:ok, guards} <- compile_foreign_key_guards(command.metadata, assignments),
          {:ok, returning} <- compile_returning(command.returning) do
       {columns, values, assignment_params} = assignment_parts(assignments)
@@ -251,7 +251,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   defp compile_delete(command, opts) do
     opts = with_field_types(opts, command.metadata)
 
-    with {:ok, predicate} <- compile_command_predicate(command, opts, 0),
+    with {:ok, predicate} <- compile_predicate(command.predicate, opts, 0),
          {:ok, returning} <- compile_returning(command.returning) do
       {:ok,
        %{
@@ -263,15 +263,24 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   end
 
   @doc false
-  def compile_predicate(predicate, opts \\ [], offset \\ 0)
+  # The caller's own conditions (`metadata.caller_predicates`) keep the column's
+  # collation, as in a read, beside the host's on the same column.
+  def compile_predicate(predicate, opts \\ [], offset \\ 0) do
+    opts =
+      if predicate in Keyword.get(opts, :caller_predicates, []),
+        do: Keyword.put(opts, :exact_fields, []),
+        else: opts
 
-  def compile_predicate({:and, predicates}, opts, offset) when is_list(predicates),
+    compile_condition(predicate, opts, offset)
+  end
+
+  defp compile_condition({:and, predicates}, opts, offset) when is_list(predicates),
     do: compile_predicate_list(predicates, " AND ", opts, offset)
 
-  def compile_predicate({:or, predicates}, opts, offset) when is_list(predicates),
-    do: compile_predicate_list(predicates, " OR ", opts, offset)
+  defp compile_condition({:or, predicates}, opts, offset) when is_list(predicates),
+    do: compile_predicate_list(predicates, " OR ", group_opts(opts), offset)
 
-  def compile_predicate({:not, predicate}, opts, offset) do
+  defp compile_condition({:not, predicate}, opts, offset) do
     # A negated IN is the read's NOT IN: its operands take the inequality
     # class, as the read renders them.
     opts =
@@ -279,13 +288,13 @@ defmodule SelectoDBMariaDB.WriteCompiler do
         do: Keyword.put(opts, :in_class, :inequality),
         else: opts
 
-    with {:ok, compiled} <- compile_predicate(predicate, opts, offset) do
+    with {:ok, compiled} <- compile_predicate(predicate, group_opts(opts), offset) do
       {:ok, %{text: "NOT (#{compiled.text})", params: compiled.params}}
     end
   end
 
-  def compile_predicate({:in, {:field, field}, values}, opts, offset)
-      when is_list(values) and values != [] do
+  defp compile_condition({:in, {:field, field}, values}, opts, offset)
+       when is_list(values) and values != [] do
     # A TIMESTAMP column compares by epoch (item 62a), one equality per value.
     if timestamp_field?(field, opts),
       do: compile_predicate({:or, Enum.map(values, &{:eq, {:field, field}, &1})}, opts, offset),
@@ -297,20 +306,20 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   # row trigger or stored function that switches time_zone mid-statement
   # (and back) cannot widen it (item 62a). The session check requires UTC
   # before every statement, so the result is the same as before.
-  def compile_predicate({operator, {:field, field}, value}, opts, offset)
-      when operator in [:eq, :neq, :gt, :gte, :lt, :lte] do
+  defp compile_condition({operator, {:field, field}, value}, opts, offset)
+       when operator in [:eq, :neq, :gt, :gte, :lt, :lte] do
     if timestamp_field?(field, opts),
       do: compile_epoch_comparison(operator, field, value, opts, offset),
       else: compile_comparison(operator, field, value, opts, offset)
   end
 
-  def compile_predicate({:is_null, {:field, field}}, opts, _offset),
+  defp compile_condition({:is_null, {:field, field}}, opts, _offset),
     do: {:ok, %{text: "#{quote_field(field, opts)} IS NULL", params: []}}
 
-  def compile_predicate({:not_null, {:field, field}}, opts, _offset),
+  defp compile_condition({:not_null, {:field, field}}, opts, _offset),
     do: {:ok, %{text: "#{quote_field(field, opts)} IS NOT NULL", params: []}}
 
-  def compile_predicate(predicate, _opts, _offset) do
+  defp compile_condition(predicate, _opts, _offset) do
     {:error,
      Error.new(:invalid_predicate, "unsupported portable MariaDB predicate",
        details: %{predicate: predicate}
@@ -624,16 +633,9 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   defp any_of([text]), do: text
   defp any_of(texts), do: "(#{Enum.join(texts, " OR ")})"
 
-  defp compile_command_predicate(%Command{predicate: predicate}, opts, offset),
-    do: compile_predicate(predicate, predicate_scope(predicate, opts), offset)
-
-  # The caller's own conditions (`metadata.caller_predicates`) keep the column's
-  # collation, as in a read, beside the host's on the same column.
-  defp predicate_scope(predicate, opts) do
-    if predicate in Keyword.get(opts, :caller_predicates, []),
-      do: Keyword.put(opts, :exact_fields, []),
-      else: opts
-  end
+  # The caller's conditions stand beside the host's. An equal one inside :or or
+  # :not is a part of a condition of the host.
+  defp group_opts(opts), do: Keyword.delete(opts, :caller_predicates)
 
   defp compile_predicate_list([], _separator, _opts, _offset),
     do: {:error, Error.new(:invalid_predicate, "boolean predicate groups must not be empty")}
@@ -641,7 +643,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   defp compile_predicate_list(predicates, separator, opts, offset) do
     predicates
     |> Enum.reduce_while({:ok, [], [], offset}, fn predicate, {:ok, texts, params, next} ->
-      case compile_predicate(predicate, predicate_scope(predicate, opts), next) do
+      case compile_predicate(predicate, opts, next) do
         {:ok, compiled} ->
           {:cont,
            {:ok, [compiled.text | texts], params ++ compiled.params,
