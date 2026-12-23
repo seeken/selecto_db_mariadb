@@ -556,8 +556,10 @@ defmodule SelectoDBMariaDB.WriteCompiler do
            %{params: [value]} <-
              Enum.find(assignments, &(to_string(&1.field) == to_string(field))),
            true <- valid_ref?(relation) and valid_ref?(target_field),
-           {:ok, tenant} <- foreign_key_guard_tenant(guard) do
-        {text, guard_params} = foreign_key_guard_text(relation, target_field, value, tenant)
+           {:ok, tenant} <- foreign_key_guard_tenant(guard),
+           {:ok, presence} <- guard_presence(guard, tenant) do
+        {text, guard_params} =
+          foreign_key_guard_text(presence, relation, target_field, value, tenant)
 
         {:cont, {:ok, [text | texts], params ++ guard_params, offset + length(guard_params)}}
       else
@@ -599,7 +601,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
     end
   end
 
-  defp foreign_key_guard_text(relation, target_field, value, nil) do
+  defp foreign_key_guard_text(:required, relation, target_field, value, nil) do
     {"EXISTS (SELECT 1 FROM #{quote_relation(relation)} WHERE " <>
        "#{quote_identifier(target_field)} = ?)", [value]}
   end
@@ -608,7 +610,13 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   # types it as a value that compares exactly already (`tenant_exact: false`),
   # so a tenant 't1' guard never admits a parent of 'T1' or 't1 '. A UUID
   # tenant (`tenant_exact: :bytes`) compares its stored bytes unconverted.
-  defp foreign_key_guard_text(relation, target_field, value, {tenant_field, tenant, mode}) do
+  defp foreign_key_guard_text(
+         presence,
+         relation,
+         target_field,
+         value,
+         {tenant_field, tenant, mode}
+       ) do
     alias_name = quote_identifier("selecto_fk_parent")
     tenant_column = "#{alias_name}.#{quote_identifier(tenant_field)}"
 
@@ -625,10 +633,28 @@ defmodule SelectoDBMariaDB.WriteCompiler do
     tenant_params =
       if mode, do: Enum.flat_map(tenants, &[&1, exact_bind(&1)]), else: tenants
 
-    {"EXISTS (SELECT 1 FROM #{quote_relation(relation)} AS #{alias_name} " <>
-       "WHERE #{alias_name}.#{quote_identifier(target_field)} = ? " <>
-       "AND #{tenant_text})", [value | tenant_params]}
+    {guard_exists(
+       presence,
+       "SELECT 1 FROM #{quote_relation(relation)} AS #{alias_name}",
+       "#{alias_name}.#{quote_identifier(target_field)} = ?",
+       tenant_text
+     ), [value | tenant_params]}
   end
+
+  defp guard_presence(guard, tenant) do
+    case Map.get(guard, :presence, :required) do
+      :required -> {:ok, :required}
+      :optional when not is_nil(tenant) -> {:ok, :optional}
+      _invalid -> :error
+    end
+  end
+
+  # A guard with `presence: :optional` takes a missing row, but none of the key
+  # that is not the tenant's.
+  defp guard_exists(:required, from, key, scope), do: "EXISTS (#{from} WHERE #{key} AND #{scope})"
+
+  defp guard_exists(:optional, from, key, scope),
+    do: "NOT EXISTS (#{from} WHERE #{key} AND NOT COALESCE(#{scope}, FALSE))"
 
   defp any_of([text]), do: text
   defp any_of(texts), do: "(#{Enum.join(texts, " OR ")})"

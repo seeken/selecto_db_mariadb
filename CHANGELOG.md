@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Security: a foreign key guard with `presence: :optional` refuses a key that names
+  another tenant's row and takes one that names none, for rows that share the key of
+  the row they refer to. Before, such a guard was unknown.
 - Security: a host's limit inside an `or` or `not` compares text as it is stored,
   also when the caller filters by one of the same conditions. Before, an update or
   delete could reach rows that differ from the limit in case, accents or trailing
