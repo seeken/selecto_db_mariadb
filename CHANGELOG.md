@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed: an insert or upsert that names a row it may not, such as another tenant's, and
+  also leaves out a column without a default is refused with `:cardinality_mismatch`, as
+  on the other databases. Before, it was `:execution_failed` with the category
+  `:not_null_violation`. No row was written either way.
+- Security, breaking: a write is refused with `:cardinality_mismatch` when the row that it leaves meets the conditions of none of the associations that take its key to different tables, such as a note whose type is changed to `"vendor"` while its key names a customer. Before, it was stored. The rows are read again in the same transaction, by the primary key of the table; without one, such a write is refused with `query_rule_not_evaluable`. Needs the matching `selecto`.
 - Breaking: a write whose value is not one of its field's type is refused with
   `:invalid_value` and the field's name, before any statement: text, a fraction or a
   boolean for an integer, `3` for a boolean, a number for a string, a `DateTime` or

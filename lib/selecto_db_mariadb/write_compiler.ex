@@ -70,7 +70,8 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   end
 
   @doc false
-  # The statement that holds a generated key to its guards (ReferenceGuards.for_key/3).
+  # The statement that asks the guards of an insert alone: for a generated key
+  # (ReferenceGuards.for_key/3), or where the insert failed before they were read.
   def compile_key_check(%Command{} = command, opts) do
     opts = with_field_types(opts, command.metadata)
 
@@ -635,18 +636,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
     alias_name = quote_identifier("selecto_fk_parent")
     tenant_column = "#{alias_name}.#{quote_identifier(tenant_field)}"
 
-    scope =
-      if mode,
-        do:
-          "(#{tenant_column} = ? AND #{server_binary(tenant_column, mode)}" <>
-            "#{utf8mb4_bytes(tenant_column, mode)} = CAST(? AS BINARY)#{server_close(mode)})",
-        else: "#{tenant_column} = ?"
-
-    tenants = List.wrap(tenant)
-    tenant_text = tenants |> Enum.map(fn _tenant -> scope end) |> any_of()
-
-    tenant_params =
-      if mode, do: Enum.flat_map(tenants, &[&1, exact_bind(&1)]), else: tenants
+    {tenant_text, tenant_params} = tenant_scope(tenant_column, tenant, mode)
 
     {guard_exists(
        presence,
@@ -654,6 +644,25 @@ defmodule SelectoDBMariaDB.WriteCompiler do
        "#{alias_name}.#{quote_identifier(target_field)} = ?",
        tenant_text
      ), [value | tenant_params]}
+  end
+
+  @doc false
+  # The tenant column of a referenced row, held to the tenants of a guard.
+  def guard_tenant(%{tenant_value: tenant} = guard, column, _offset),
+    do: tenant_scope(column, tenant, guard_mode(Map.get(guard, :tenant_exact, true)))
+
+  defp tenant_scope(column, tenant, mode) do
+    scope =
+      if mode,
+        do:
+          "(#{column} = ? AND #{server_binary(column, mode)}" <>
+            "#{utf8mb4_bytes(column, mode)} = CAST(? AS BINARY)#{server_close(mode)})",
+        else: "#{column} = ?"
+
+    tenants = List.wrap(tenant)
+
+    {tenants |> Enum.map(fn _tenant -> scope end) |> any_of(),
+     if(mode, do: Enum.flat_map(tenants, &[&1, exact_bind(&1)]), else: tenants)}
   end
 
   defp guard_presence(guard, tenant) do

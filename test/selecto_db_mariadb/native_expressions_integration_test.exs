@@ -149,6 +149,51 @@ defmodule SelectoDBMariaDB.NativeExpressionsIntegrationTest do
     assert rows(one) == [[nil]]
   end
 
+  test "lag and lead with a default, in an order of a computed column", context do
+    # Each constant is a parameter of its own, bound where it stands in the statement.
+    computed = %{
+      "total_or_30" => %{select: {:coalesce, ["total", {:literal, 30}]}, type: :decimal},
+      "kind_no" => %{
+        select: {:case, [{[{"kind", "shop"}], {:literal, 1}}], {:literal, 2}},
+        type: :integer
+      },
+      "number" => %{
+        select: {:case, [{[{"kind", "web"}], "id"}], {:literal, 100}},
+        type: :integer
+      }
+    }
+
+    sales =
+      sales_domain()
+      |> Map.put(:custom_columns, computed)
+      |> Selecto.configure!(context.connection, adapter: @adapter)
+      |> Selecto.select(["id"])
+      |> Selecto.order_by(["id"])
+
+    by_total = [order_by: [{"total_or_30", :desc}]]
+
+    for {function, arguments, over, expected} <- [
+          {:lag, ["id", 1, -7], by_total, [2, 4, -7, 3]},
+          {:lag, ["number", 1, -5], [partition_by: ["kind_no"]] ++ by_total, [2, -5, -5, 100]},
+          {:lag, ["id", 2, -7], [order_by: ["id"]], [-7, -7, 1, 2]},
+          # The default is for a missing row, not for the NULL of row 4.
+          {:lead, ["total", 1, 0], [order_by: ["id"]], [25, 40, nil, 0]},
+          {:lead, ["total", 1], [order_by: ["id"]], [25, 40, nil, nil]},
+          {:lead, ["total", 1, nil], [order_by: ["id"]], [25, 40, nil, nil]}
+        ] do
+      query = Selecto.window_function(sales, function, arguments, over: over, as: "w")
+      assert {:ok, {rows, _columns, _aliases}} = Selecto.execute(query)
+
+      values =
+        Enum.map(rows, fn
+          [_id, %Decimal{} = value] -> Decimal.to_integer(value)
+          [_id, value] -> value
+        end)
+
+      assert {function, arguments, values} == {function, arguments, expected}
+    end
+  end
+
   test "ANY, ALL and JSON path existence", context do
     base = context |> sales() |> Selecto.select(["id"]) |> Selecto.order_by(["id"])
 

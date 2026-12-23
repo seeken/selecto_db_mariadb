@@ -13,7 +13,15 @@ defmodule SelectoDBMariaDB.Adapter do
   @behaviour Selecto.DB.WriteAdapter
 
   alias Selecto.Write.{Batch, Command, Error, Graph, Result}
-  alias SelectoDBMariaDB.{InsertAdmission, Session, StoredValues, Upsert, WriteCompiler}
+
+  alias SelectoDBMariaDB.{
+    InsertAdmission,
+    ReferenceCheck,
+    Session,
+    StoredValues,
+    Upsert,
+    WriteCompiler
+  }
 
   @missing_dependency {:adapter_dependency_missing, :myxql}
 
@@ -1026,6 +1034,7 @@ defmodule SelectoDBMariaDB.Adapter do
       atomic_batch: true,
       write_graph: false,
       prepared_candidate_state: false,
+      reference_conditions: true,
       # Guarded inserts are re-read under their predicate in the write
       # transaction (SelectoDBMariaDB.InsertAdmission), so DECIMAL scale
       # rounding is part of admission.
@@ -1193,11 +1202,15 @@ defmodule SelectoDBMariaDB.Adapter do
            InsertAdmission.before_insert(connection, command, &execute_unchecked/4, opts),
          {:ok, locked} <-
            InsertAdmission.before_update(connection, command, &execute_unchecked/4, opts),
+         {:ok, checked} <-
+           ReferenceCheck.before(connection, command, &execute_unchecked/4, opts),
          {:ok, statement} <- WriteCompiler.compile(command, opts),
          {:ok, query_result} <-
            InsertAdmission.storage_error(
              command,
-             execute_unchecked(connection, statement.text, statement.params, opts)
+             connection
+             |> execute_unchecked(statement.text, statement.params, opts)
+             |> InsertAdmission.guarded_insert(connection, command, &execute_unchecked/4, opts)
            ),
          {:ok, affected_rows} <- enforce_cardinality(command, query_result),
          :ok <-
@@ -1221,6 +1234,15 @@ defmodule SelectoDBMariaDB.Adapter do
              connection,
              command,
              locked,
+             affected_rows,
+             &execute_unchecked/4,
+             opts
+           ),
+         :ok <-
+           ReferenceCheck.after_update(
+             connection,
+             command,
+             checked,
              affected_rows,
              &execute_unchecked/4,
              opts

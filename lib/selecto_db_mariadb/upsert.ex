@@ -24,7 +24,7 @@ defmodule SelectoDBMariaDB.Upsert do
   # columns of the target compare by their stored bytes (WriteCompiler).
 
   alias Selecto.Write.{Command, Error}
-  alias SelectoDBMariaDB.InsertAdmission
+  alias SelectoDBMariaDB.{InsertAdmission, ReferenceCheck}
 
   @identifier ~r/\A[A-Za-z_][A-Za-z0-9_$]{0,63}\z/
 
@@ -53,7 +53,7 @@ defmodule SelectoDBMariaDB.Upsert do
 
     case probe do
       {:ok, %{rows: [_ | _]}} ->
-        case lock_and_update(conn, table, plan, execute, opts) do
+        case lock_and_update(conn, command, table, plan, execute, opts) do
           :absent -> insert(conn, command, table, plan, execute, control, opts)
           result -> result
         end
@@ -70,7 +70,9 @@ defmodule SelectoDBMariaDB.Upsert do
     savepoint = "selecto_upsert_#{Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)}"
 
     with :ok <- control.(conn, "SAVEPOINT #{savepoint}") do
-      case execute.(conn, plan.insert.text, plan.insert.params, opts) do
+      result = execute.(conn, plan.insert.text, plan.insert.params, opts)
+
+      case InsertAdmission.guarded_insert(result, conn, command, execute, opts) do
         {:ok, %{num_rows: 1} = inserted} ->
           with :ok <- control.(conn, "RELEASE SAVEPOINT #{savepoint}"),
                :ok <-
@@ -88,7 +90,7 @@ defmodule SelectoDBMariaDB.Upsert do
               duplicate
 
             :ok ->
-              case lock_and_update(conn, table, plan, execute, opts) do
+              case lock_and_update(conn, command, table, plan, execute, opts) do
                 :absent -> duplicate
                 result -> result
               end
@@ -105,7 +107,7 @@ defmodule SelectoDBMariaDB.Upsert do
     end
   end
 
-  defp lock_and_update(conn, table, plan, execute, opts) do
+  defp lock_and_update(conn, command, table, plan, execute, opts) do
     case execute.(
            conn,
            "SELECT 1 FROM #{table} WHERE #{plan.where.text} FOR UPDATE",
@@ -120,7 +122,7 @@ defmodule SelectoDBMariaDB.Upsert do
 
       {:ok, _locked} ->
         case execute.(conn, plan.update.text, plan.update.params, opts) do
-          {:ok, %{num_rows: 1}} -> {:ok, 1}
+          {:ok, %{num_rows: 1}} -> updated(conn, command, plan, execute, opts)
           {:ok, %{num_rows: count}} -> {:error, cardinality(count)}
           error -> error
         end
@@ -128,6 +130,11 @@ defmodule SelectoDBMariaDB.Upsert do
       error ->
         error
     end
+  end
+
+  defp updated(conn, command, plan, execute, opts) do
+    with :ok <- ReferenceCheck.after_upsert(conn, command, plan.where, execute, opts),
+         do: {:ok, 1}
   end
 
   # The target must be the whole column set of exactly one unique index (no

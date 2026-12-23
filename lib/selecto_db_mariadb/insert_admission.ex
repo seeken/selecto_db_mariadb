@@ -223,6 +223,28 @@ defmodule SelectoDBMariaDB.InsertAdmission do
   def after_insert(_connection, _command, _result, _execute, _opts), do: :ok
 
   @doc false
+  # The answer for a guarded insert (INSERT ... SELECT ... WHERE guards). MariaDB refuses
+  # one that leaves out a column without a default (1364) before it reads the guards, so
+  # they are asked here: where they refuse, no row was to be written.
+  def guarded_insert(
+        {:error, %Selecto.Error{details: %{code: 1364}}} = missing,
+        connection,
+        %Command{metadata: %{foreign_key_guards: [_ | _]}} = command,
+        execute,
+        opts
+      ) do
+    with {:ok, statement} <- WriteCompiler.compile_key_check(command, opts),
+         {:ok, %{rows: [[0]]}} <-
+           execute.(connection, statement.text, statement.params, opts) do
+      {:ok, %{num_rows: 0, rows: [], columns: []}}
+    else
+      _allowed -> missing
+    end
+  end
+
+  def guarded_insert(result, _connection, _command, _execute, _opts), do: result
+
+  @doc false
   # Holds the key that the database made for the new row to its reference guards. Only
   # the statement's own AUTO_INCREMENT value names that row; any other default does not.
   def check_generated_key(connection, command, insert_result, execute, opts) do

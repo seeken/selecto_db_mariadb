@@ -102,12 +102,86 @@ defmodule SelectoDBMariaDB.SharedKeyReferenceIntegrationTest do
     end
   end
 
+  # The id and the label have no default, so the server refuses a row without them too.
+  test "another tenant's reference is refused as such, whatever else is left out", %{db: db} do
+    sql(db, "INSERT INTO teams VALUES (1, 7), (2, 8)")
+
+    sql(
+      db,
+      "CREATE TABLE badges (id INTEGER PRIMARY KEY, tenant_id INTEGER, team_id INTEGER, " <>
+        "label VARCHAR(20) NOT NULL, UNIQUE (tenant_id, id))"
+    )
+
+    team = %{
+      queryable: :teams,
+      field: :team,
+      owner_key: :team_id,
+      related_key: :id,
+      cardinality: :one
+    }
+
+    domain =
+      "badges"
+      |> domain(tenant_id: :integer, team_id: :integer, label: :string)
+      |> Map.put(:schemas, %{teams: source("teams", id: :integer, tenant_id: :integer)})
+      |> put_in([:source, :associations], %{team: team})
+
+    engine = domain |> Selecto.configure!(db, adapter: Adapter) |> Selecto.with_tenant(7)
+
+    for {write, row, own} <- [
+          {:insert, %{"id" => 9, "label" => "new"}, :ok},
+          {:insert, %{"id" => 9}, :execution_failed},
+          {:insert, %{"label" => "new"}, :execution_failed}
+        ],
+        {team, expected} <- [{1, own}, {2, :cardinality_mismatch}] do
+      row = Map.merge(row, %{"tenant_id" => 7, "team_id" => team})
+
+      result =
+        case write(write, row, engine, domain) do
+          {:ok, _result} -> :ok
+          {:error, error} -> error.type
+        end
+
+      assert {write, row, result} == {write, row, expected}
+      assert sql(db, "SELECT id FROM badges") == if(expected == :ok, do: [[9]], else: [])
+      sql(db, "DELETE FROM badges")
+    end
+
+    # An upsert under a tenant is refused here, so this one has none: team 3 is missing.
+    team = %{relation: "teams", field: :id, tenant_field: false}
+
+    open =
+      domain
+      |> update_in([:source], &Map.delete(&1, :tenant_field))
+      |> Map.put(:schemas, %{})
+      |> put_in([:source, :associations], %{})
+      |> put_in([:writes, :constraints], %{
+        foreign_keys: %{team_id: %{source: :input, references: team}}
+      })
+
+    engine = Selecto.configure!(open, db, adapter: Adapter)
+
+    for {team, expected} <- [{1, :execution_failed}, {3, :cardinality_mismatch}] do
+      row = %{"id" => 9, "tenant_id" => 7, "team_id" => team}
+      assert {:error, error} = write(:upsert, row, engine, open)
+      assert {team, error.type} == {team, expected}
+    end
+  end
+
   defp write(write, profile, engine, domain \\ profiles())
 
   defp write(:insert, profile, engine, domain) do
     domain
     |> SelectoUpdato.new()
     |> SelectoUpdato.insert(profile)
+    |> SelectoUpdato.execute(engine)
+  end
+
+  defp write(:upsert, profile, engine, domain) do
+    domain
+    |> SelectoUpdato.new()
+    |> SelectoUpdato.upsert(profile)
+    |> SelectoUpdato.conflict_target([:tenant_id, :id])
     |> SelectoUpdato.execute(engine)
   end
 
