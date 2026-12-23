@@ -262,16 +262,17 @@ defmodule SelectoDBMariaDB.Dialect do
         delimiter = Map.get(operation.options, :delimiter, ",")
         distinct = if operation.distinct, do: "DISTINCT ", else: ""
 
+        # SEPARATOR takes a literal and no parameter. A hex literal needs no escape.
         {:ok,
-         {[
-            "GROUP_CONCAT(",
-            distinct,
-            operation.column,
-            collection_order_by(operation.order_by),
-            " SEPARATOR ",
-            {:param, delimiter},
-            ")"
-          ], [delimiter]}}
+         [
+           "GROUP_CONCAT(",
+           distinct,
+           operation.column,
+           collection_order_by(operation.order_by),
+           " SEPARATOR X'",
+           Base.encode16(delimiter),
+           "')"
+         ]}
 
       kind when kind in [:array_contains, :array_overlap, :array_contained] ->
         array_predicate(kind, operation.column, operation.value)

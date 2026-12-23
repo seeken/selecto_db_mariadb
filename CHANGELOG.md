@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: `string_agg`, and the list column of a tagging join, run. Before, the
+  delimiter was a parameter, which `GROUP_CONCAT ... SEPARATOR` does not take, and
+  the server refused the statement.
 - Security: a foreign key guard with `presence: :optional` refuses a key that names
   another tenant's row and takes one that names none, for rows that share the key of
   the row they refer to. Before, such a guard was unknown.
