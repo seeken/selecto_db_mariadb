@@ -194,4 +194,14 @@ defmodule SelectoDBMariaDB.ParityDialectTest do
     assert {"CAST(? AS DATETIME)", ["2026-03-08 07:00:00"]} =
              Selecto.SQL.Params.finalize(sql, adapter: SelectoDBMariaDB.Adapter)
   end
+
+  test "a JSON boolean is cast from its text" do
+    sql =
+      Selecto.Json.build_extraction("attributes", ["ok"],
+        cast: :boolean,
+        adapter: SelectoDBMariaDB.Adapter
+      )
+
+    assert sql =~ ~r/\A\(CASE .+ WHEN 'true' THEN 1 WHEN 'false' THEN 0 END\)\z/
+  end
 end

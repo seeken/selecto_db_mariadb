@@ -24,6 +24,7 @@ defmodule SelectoDBMariaDB.Upsert do
   # columns of the target compare by their stored bytes (WriteCompiler).
 
   alias Selecto.Write.{Command, Error}
+  alias SelectoDBMariaDB.InsertAdmission
 
   @identifier ~r/\A[A-Za-z_][A-Za-z0-9_$]{0,63}\z/
 
@@ -53,25 +54,28 @@ defmodule SelectoDBMariaDB.Upsert do
     case probe do
       {:ok, %{rows: [_ | _]}} ->
         case lock_and_update(conn, table, plan, execute, opts) do
-          :absent -> insert(conn, table, plan, execute, control, opts)
+          :absent -> insert(conn, command, table, plan, execute, control, opts)
           result -> result
         end
 
       {:ok, _} ->
-        insert(conn, table, plan, execute, control, opts)
+        insert(conn, command, table, plan, execute, control, opts)
 
       error ->
         error
     end
   end
 
-  defp insert(conn, table, plan, execute, control, opts) do
+  defp insert(conn, command, table, plan, execute, control, opts) do
     savepoint = "selecto_upsert_#{Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)}"
 
     with :ok <- control.(conn, "SAVEPOINT #{savepoint}") do
       case execute.(conn, plan.insert.text, plan.insert.params, opts) do
-        {:ok, %{num_rows: 1}} ->
-          with :ok <- control.(conn, "RELEASE SAVEPOINT #{savepoint}"), do: {:ok, 1}
+        {:ok, %{num_rows: 1} = inserted} ->
+          with :ok <- control.(conn, "RELEASE SAVEPOINT #{savepoint}"),
+               :ok <-
+                 InsertAdmission.check_generated_key(conn, command, inserted, execute, opts),
+               do: {:ok, 1}
 
         {:ok, %{num_rows: count}} ->
           # A reference guard refused the row (INSERT ... SELECT ... WHERE).

@@ -113,6 +113,32 @@ defmodule SelectoDBMariaDB.AdapterTest do
     assert {:ok, %Preview{metadata: %{atomic?: true}}} = Selecto.Write.preview(selecto, batch)
   end
 
+  test "a scalar of the wrong type is refused before any statement" do
+    for {type, value} <- [
+          integer: 1.5,
+          integer: "x",
+          boolean: 3,
+          string: 12,
+          date: "2026-02-30",
+          decimal: true
+        ] do
+      {:ok, command} =
+        Command.new(%{
+          operation: :insert,
+          relation: "accounts",
+          assignments: [%{field: "f", value: {:literal, value}}],
+          metadata: %{field_types: %{f: type}}
+        })
+
+      {:ok, batch} = Batch.new([command])
+
+      for write <- [command, batch] do
+        assert {:error, %Error{type: :invalid_value, details: %{field: "f", type: ^type}}} =
+                 SelectoDBMariaDB.Adapter.execute_write_unsafe(:no_connection, write, [])
+      end
+    end
+  end
+
   test "upsert row normalization preserves a failed guard as zero" do
     assert SelectoDBMariaDB.Adapter.logical_affected_rows(:upsert, 0) == 0
     assert SelectoDBMariaDB.Adapter.logical_affected_rows(:upsert, 1) == 1
@@ -297,6 +323,52 @@ defmodule SelectoDBMariaDB.AdapterTest do
       joins: %{},
       name: "Sales"
     }
+  end
+
+  test "a key that the database makes is held to its guard after the insert" do
+    guard = %{
+      field: "id",
+      relation: "users",
+      target_field: "id",
+      tenant_field: "tenant_id",
+      tenant_value: 7,
+      tenant_exact: false,
+      presence: :optional,
+      generated: true
+    }
+
+    insert =
+      command!(:insert,
+        relation: "profiles",
+        assignments: [%{field: "bio", value: {:literal, "new"}}],
+        metadata: %{foreign_key_guards: [guard]}
+      )
+
+    assert {:ok, %Preview{statements: [%{text: sql, params: ["new"]}]}} =
+             SelectoDBMariaDB.Adapter.preview_write(:unused, insert, [])
+
+    assert sql == "INSERT INTO `profiles` (`bio`) VALUES (?)"
+
+    check = fn extra, allowed ->
+      execute = fn :db, sql, params, _opts ->
+        if sql =~ "information_schema",
+          do: {:ok, %{rows: [["id", "int", extra]]}},
+          else: send(self(), {sql, params}) && {:ok, %{rows: [[allowed]]}}
+      end
+
+      result = %{metadata: %{last_insert_id: 2}}
+      SelectoDBMariaDB.InsertAdmission.check_generated_key(:db, insert, result, execute, [])
+    end
+
+    assert :ok == check.("auto_increment", 1)
+
+    assert_received {"SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM `users` " <> _rest, [2, 7]}
+
+    assert {:error, %Error{type: :cardinality_mismatch}} = check.("auto_increment", 0)
+
+    # Another default does not tell which key the row got.
+    assert {:error, %Error{type: :query_enforcement, details: details}} = check.("", 1)
+    assert %{code: :query_rule_not_evaluable, reason: :no_row_identity} = details
   end
 
   test "a tenant foreign-key guard binds the referenced row's tenant behind an alias" do

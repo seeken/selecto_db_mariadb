@@ -962,7 +962,11 @@ defmodule SelectoDBMariaDB.Dialect do
   defp cast_json(extraction, :integer), do: ["CAST(", extraction, " AS SIGNED)"]
   defp cast_json(extraction, :decimal), do: ["CAST(", extraction, " AS DECIMAL(38, 10))"]
   defp cast_json(extraction, :float), do: ["CAST(", extraction, " AS DOUBLE)"]
-  defp cast_json(extraction, :boolean), do: ["CAST(", extraction, " AS UNSIGNED)"]
+
+  # The text of a JSON boolean, which as a number would be 0.
+  defp cast_json(extraction, :boolean),
+    do: ["(CASE ", extraction, " WHEN 'true' THEN 1 WHEN 'false' THEN 0 END)"]
+
   defp cast_json(extraction, :date), do: ["CAST(", extraction, " AS DATE)"]
 
   defp cast_json(extraction, cast) when cast in [:datetime, :utc_datetime],

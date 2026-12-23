@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Breaking: a write whose value is not one of its field's type is refused with
+  `:invalid_value` and the field's name, before any statement: text, a fraction or a
+  boolean for an integer, `3` for a boolean, a number for a string, a `DateTime` or
+  `"2026-02-30"` for a date, a map for a text column. Before, the server converted what
+  it could, such as `1.5` to `2`. Text that reads as a number is still taken.
+- Fixed: a JSON boolean that is cast to a boolean is 1 or 0. Before, `true` was 0 as well.
+- Security, breaking: a primary key that the database makes is checked, in the same transaction, against the tables that share it. Before, a new profile could get the `id` of another tenant's user. It is refused with `:cardinality_mismatch`. An insert that leaves such a key to another default than `AUTO_INCREMENT` is refused with `query_rule_not_evaluable`.
 - Results change: a JSON null read as text, by a path (`"metadata.zone"`) or by
   `json_extract_text`, is `nil`, as on PostgreSQL. Before, it was the text `"null"`,
   which `{"metadata.zone", nil}` did not find.

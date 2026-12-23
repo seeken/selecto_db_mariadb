@@ -27,7 +27,7 @@ defmodule SelectoDBMariaDB.InsertAdmission do
   # the writing user its normal table privileges (TRIGGER is not required to
   # see triggers on tables it can write).
 
-  alias Selecto.Write.{Command, Error}
+  alias Selecto.Write.{Command, Error, ReferenceGuards}
   alias SelectoDBMariaDB.WriteCompiler
 
   @write_table_types ["BASE TABLE", "SYSTEM VERSIONED"]
@@ -221,6 +221,32 @@ defmodule SelectoDBMariaDB.InsertAdmission do
   end
 
   def after_insert(_connection, _command, _result, _execute, _opts), do: :ok
+
+  @doc false
+  # Holds the key that the database made for the new row to its reference guards. Only
+  # the statement's own AUTO_INCREMENT value names that row; any other default does not.
+  def check_generated_key(connection, command, insert_result, execute, opts) do
+    case ReferenceGuards.generated_key(command) do
+      nil -> :ok
+      key -> check_generated_key(connection, command, key, insert_result, execute, opts)
+    end
+  end
+
+  defp check_generated_key(connection, command, key, insert_result, execute, opts) do
+    with true <- Regex.match?(@identifier, key),
+         {:ok, schema, table} <- relation(command.relation),
+         {:ok, column} <- key_column(connection, schema, table, key, execute, opts),
+         {:ok, value} <- key_value(command, key, column, insert_result) do
+      ReferenceGuards.check_keys(command, key, [%{key => value}], fn checked ->
+        with {:ok, statement} <- WriteCompiler.compile_key_check(checked, opts),
+             {:ok, %{rows: [[allowed]]}} <-
+               execute.(connection, statement.text, statement.params, opts),
+             do: {:ok, allowed == 1}
+      end)
+    else
+      _unknown -> ReferenceGuards.unknown_key(key)
+    end
+  end
 
   defp insert_triggers?(connection, schema, table, execute, opts) do
     case execute.(

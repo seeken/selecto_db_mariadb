@@ -901,7 +901,13 @@ defmodule SelectoDBMariaDB.Adapter do
   @param_rules [decimal: :mysql, years: true, float_atoms: true]
   # Writes refuse only what no column stores: the server rounds a value to its
   # column's scale.
-  @write_rules [decimal: :finite, years: true, float_atoms: true, uuid_text: true]
+  @write_rules [
+    decimal: :finite,
+    years: true,
+    float_atoms: true,
+    uuid_text: true,
+    scalars: true
+  ]
 
   @impl true
   def parameter_placeholder(index, value) do
@@ -1196,6 +1202,14 @@ defmodule SelectoDBMariaDB.Adapter do
          {:ok, affected_rows} <- enforce_cardinality(command, query_result),
          :ok <-
            InsertAdmission.after_insert(
+             connection,
+             command,
+             query_result,
+             &execute_unchecked/4,
+             opts
+           ),
+         :ok <-
+           InsertAdmission.check_generated_key(
              connection,
              command,
              query_result,

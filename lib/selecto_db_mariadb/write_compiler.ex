@@ -3,7 +3,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   @adapter SelectoDBMariaDB.Adapter
 
   alias Selecto.SQL.TypedParam
-  alias Selecto.Write.{Batch, Command, Error, Preview}
+  alias Selecto.Write.{Batch, Command, Error, Preview, ReferenceGuards}
 
   @spec preview(Command.t() | Batch.t(), keyword()) ::
           {:ok, Preview.t()} | {:error, Error.t()}
@@ -67,6 +67,21 @@ defmodule SelectoDBMariaDB.WriteCompiler do
     if binds == logical,
       do: %{statement | params: binds},
       else: statement |> Map.put(:params, logical) |> Map.put(:bind_params, binds)
+  end
+
+  @doc false
+  # The statement that holds a generated key to its guards (ReferenceGuards.for_key/3).
+  def compile_key_check(%Command{} = command, opts) do
+    opts = with_field_types(opts, command.metadata)
+
+    with {:ok, assignments} <- compile_assignments(command.assignments, opts),
+         {:ok, guards} <- compile_foreign_key_guards(command.metadata, assignments) do
+      {:ok,
+       %{
+         text: "SELECT CASE WHEN #{guards.text} THEN 1 ELSE 0 END",
+         params: bind_params(guards.params)
+       }}
+    end
   end
 
   defp compile_insert(command, opts) do
@@ -547,7 +562,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   # the outer write target.
   defp compile_foreign_key_guards(metadata, assignments) do
     metadata
-    |> Map.get(:foreign_key_guards, [])
+    |> ReferenceGuards.before()
     |> Enum.reduce_while({:ok, [], [], assignment_parameter_count(assignments)}, fn guard,
                                                                                     {:ok, texts,
                                                                                      params,
