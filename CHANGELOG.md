@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Breaking: a write or transaction whose `COMMIT` got no definite answer fails with
+  `:transaction_outcome_unknown`, and its connection is closed. Before, it was
+  `:transaction_failed` for a write and `:commit_outcome_unknown` for a transaction, and
+  the errors 1180 (error during COMMIT), 1053 (shutdown) and 1317 (killed) read as if
+  nothing had been saved.
+- Breaking: a `COMMIT` that the server refuses, such as a deadlock (1213) or a lock timeout
+  (1205), fails with `:execution_failed` and the reason, as at a statement. Before, it was
+  `:transaction_failed` with the name of the driver's exception.
 - Breaking for development: the tests with `--include requires_db` use the server that `SELECTO_MARIADB_HOST` and `SELECTO_MARIADB_PORT` name, and fail without them. Before, they used port 3306 on this machine.
 - Fixed: an insert or upsert that names a row it may not, such as another tenant's, and
   also leaves out a column without a default is refused with `:cardinality_mismatch`, as

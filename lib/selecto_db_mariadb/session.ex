@@ -395,7 +395,7 @@ defmodule SelectoDBMariaDB.Session do
           {:commit, value} ->
             case text(conn, @commit, opts) do
               {:ok, _} -> value
-              {:error, _} = error -> settle(conn, error, opts)
+              {:error, reason} -> settle(conn, {:error, commit_error(conn, reason, opts)}, opts)
             end
 
           {:rollback, value} ->
@@ -409,6 +409,35 @@ defmodule SelectoDBMariaDB.Session do
         settle(conn, error, opts)
     end
   end
+
+  # The server's refusal of a COMMIT as it is; the caller rolls back. Without a definite
+  # answer the write may have been saved: the connection closes, and nothing repeats it.
+  # The transaction of a read (`selecto_read_transaction`) had nothing to save.
+  defp commit_error(conn, reason, opts) do
+    cond do
+      opts[:selecto_read_transaction] == true ->
+        reason
+
+      commit_refused?(reason) ->
+        reason
+
+      true ->
+        close_held(conn, "COMMIT got no answer")
+        Selecto.Error.transaction_outcome_unknown()
+    end
+  end
+
+  # Server errors after which the server has rolled the transaction back: constraints, a
+  # changed row, a deadlock or lock timeout, a server that became read-only, and a refusal
+  # by group replication. Any other, such as 1180 or a shutdown, does not say whether the
+  # write was saved.
+  @refused_commit_codes [1020, 1062, 1205, 1213, 1290, 1451, 1452, 1836, 3101]
+
+  @doc false
+  def commit_refused?(%MyXQL.Error{mysql: %{code: code}}) when is_integer(code),
+    do: code in @refused_commit_codes
+
+  def commit_refused?(_reason), do: false
 
   # `work` as written, then the end of whatever transaction it opened on a
   # connection that was idle: only a snapshot of Selecto's own read can be in

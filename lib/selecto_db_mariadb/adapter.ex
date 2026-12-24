@@ -1397,9 +1397,21 @@ defmodule SelectoDBMariaDB.Adapter do
       opts
     )
     |> case do
-      {:ok, result} -> {:ok, result}
-      {:error, %Error{} = error} -> {:error, error}
-      {:error, reason} -> {:error, write_error(:transaction_failed, reason)}
+      {:ok, result} ->
+        {:ok, result}
+
+      {:error, %Error{} = error} ->
+        {:error, error}
+
+      {:error, %Selecto.Error{type: :transaction_outcome_unknown}} ->
+        {:error, Error.transaction_outcome_unknown()}
+
+      # The server refused COMMIT: the answer of the same refusal at a statement.
+      {:error, %MyXQL.Error{} = refusal} ->
+        execution_failed(sanitize_error(refusal).details[:category])
+
+      {:error, reason} ->
+        {:error, write_error(:transaction_failed, reason)}
     end
   rescue
     exception -> {:error, write_error(:transaction_failed, exception)}
