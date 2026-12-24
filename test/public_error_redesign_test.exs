@@ -55,8 +55,8 @@ defmodule SelectoDBMariaDB.Adapter.PublicErrorRedesignTest do
   test "explicit rollback reason survives an already failed adapter scope" do
     {:ok, connection} =
       Adapter.connect(
-        hostname: System.get_env("SELECTO_MARIADB_HOST", "localhost"),
-        port: String.to_integer(System.get_env("SELECTO_MARIADB_PORT", "3306")),
+        hostname: System.fetch_env!("SELECTO_MARIADB_HOST"),
+        port: String.to_integer(System.fetch_env!("SELECTO_MARIADB_PORT")),
         username: System.get_env("SELECTO_MARIADB_USERNAME", "root"),
         password: System.get_env("SELECTO_MARIADB_PASSWORD", ""),
         database: System.get_env("SELECTO_MARIADB_DATABASE", "selecto_test"),

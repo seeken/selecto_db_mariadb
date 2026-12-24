@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Breaking for development: the tests with `--include requires_db` use the server that `SELECTO_MARIADB_HOST` and `SELECTO_MARIADB_PORT` name, and fail without them. Before, they used port 3306 on this machine.
 - Fixed: an insert or upsert that names a row it may not, such as another tenant's, and
   also leaves out a column without a default is refused with `:cardinality_mismatch`, as
   on the other databases. Before, it was `:execution_failed` with the category

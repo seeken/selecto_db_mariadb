@@ -838,8 +838,8 @@ defmodule SelectoDBMariaDB.TenantExactCompareIntegrationTest do
 
   defp connection_options do
     [
-      hostname: System.get_env("SELECTO_MARIADB_HOST", "127.0.0.1"),
-      port: System.get_env("SELECTO_MARIADB_PORT", "3306") |> String.to_integer(),
+      hostname: System.fetch_env!("SELECTO_MARIADB_HOST"),
+      port: System.fetch_env!("SELECTO_MARIADB_PORT") |> String.to_integer(),
       username: System.get_env("SELECTO_MARIADB_USER", "root"),
       password: System.fetch_env!("SELECTO_MARIADB_PASSWORD")
     ]

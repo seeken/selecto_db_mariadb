@@ -14,8 +14,8 @@ defmodule SelectoDBMariaDB.HostSessionIntegrationTest do
 
   defp opts(extra \\ []) do
     [
-      hostname: System.get_env("SELECTO_MARIADB_HOST", "localhost"),
-      port: String.to_integer(System.get_env("SELECTO_MARIADB_PORT", "3306")),
+      hostname: System.fetch_env!("SELECTO_MARIADB_HOST"),
+      port: String.to_integer(System.fetch_env!("SELECTO_MARIADB_PORT")),
       username:
         System.get_env("SELECTO_MARIADB_USERNAME") ||
           System.get_env("SELECTO_MARIADB_USER", "root"),
