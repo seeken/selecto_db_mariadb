@@ -409,7 +409,7 @@ defmodule SelectoDBMariaDB.Session do
   # returns `{:commit, value}` or `{:rollback, value}`; whatever happens, the
   # connection leaves here idle or closes (settle/3).
   def transact(conn, start, work, opts \\ []) do
-    case text(conn, start, opts) do
+    case start(conn, List.wrap(start), opts) do
       {:ok, _} ->
         case attempt(work) do
           {:commit, value} ->
@@ -428,6 +428,15 @@ defmodule SelectoDBMariaDB.Session do
       {:error, _} = error ->
         settle(conn, error, opts)
     end
+  end
+
+  defp start(conn, statements, opts) do
+    Enum.reduce_while(statements, {:ok, nil}, fn statement, _started ->
+      case text(conn, statement, opts) do
+        {:ok, _} = ok -> {:cont, ok}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
   end
 
   # The server's refusal of a COMMIT as it is; the caller rolls back. Without a definite

@@ -237,7 +237,10 @@ defmodule SelectoDBMariaDB.CommitOutcomeIntegrationTest do
   defp take(armed, body) do
     Agent.get_and_update(armed, fn
       {fault, text} = waiting ->
-        if :binary.match(body, text) == :nomatch, do: {nil, waiting}, else: {fault, nil}
+        # READ COMMITTED is no COMMIT.
+        if String.contains?(body, text) and not String.contains?(body, "READ COMMITTED"),
+          do: {fault, nil},
+          else: {nil, waiting}
 
       nil ->
         {nil, nil}

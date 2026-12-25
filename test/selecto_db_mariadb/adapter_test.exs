@@ -357,7 +357,7 @@ defmodule SelectoDBMariaDB.AdapterTest do
       end
 
       result = %{metadata: %{last_insert_id: 2}}
-      SelectoDBMariaDB.InsertAdmission.check_generated_key(:db, insert, result, execute, [])
+      SelectoDBMariaDB.InsertAdmission.check_written_key(:db, insert, result, execute, [])
     end
 
     assert :ok == check.("auto_increment", 1)

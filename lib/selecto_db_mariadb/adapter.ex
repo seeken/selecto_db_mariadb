@@ -1249,7 +1249,7 @@ defmodule SelectoDBMariaDB.Adapter do
              opts
            ),
          :ok <-
-           InsertAdmission.check_generated_key(
+           InsertAdmission.check_written_key(
              connection,
              command,
              query_result,
@@ -1448,10 +1448,15 @@ defmodule SelectoDBMariaDB.Adapter do
 
   # Checks come before START TRANSACTION, which would commit an open
   # transaction and release the session's table locks.
+  #
+  # Whatever the session's default, the write is READ COMMITTED: under REPEATABLE READ
+  # the check of a shared key would hold off the keys next to it, so that two inserts
+  # deadlock.
+  @write_transaction ["SET TRANSACTION ISOLATION LEVEL READ COMMITTED", "START TRANSACTION"]
   defp with_managed_transaction(connection, relations, fun) do
     with {:ok, session} <- verify_write_session(connection, :managed),
          :ok <- no_host_locks(connection, relations) do
-      Session.transact(connection, "START TRANSACTION", fn ->
+      Session.transact(connection, @write_transaction, fn ->
         case fun.(connection, {:verified, session}) do
           {:ok, _} = ok -> {:commit, ok}
           {:error, _} = error -> {:rollback, error}

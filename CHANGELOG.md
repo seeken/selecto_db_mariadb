@@ -12,6 +12,17 @@
   limits of any other read. The host's own reads are as before.
 - Fixed: a stricter `max_statement_time` of the session holds beside the `:timeout` of a read. Before,
   the longer `:timeout` replaced it. Both need the matching `selecto`.
+- Security: two tenants that write one key to two tables that share their keys, such as
+  users and profiles, at the same moment can no longer both be stored. An insert checks
+  its key again after the row is written, waits for another transaction's uncommitted row
+  of that key, and is refused with `:cardinality_mismatch`. Before, both were stored for a
+  key that the server generates, and for any key under `READ COMMITTED`.
+- Changed: a write that opens its own transaction runs at `READ COMMITTED`, whatever the
+  session's default. A transaction of the host, `Selecto.transaction` included, keeps its
+  level. Under `REPEATABLE READ`, the server's default, two of them that each write a user
+  and its profile can deadlock, with the reason `:deadlock_detected`; use
+  `READ COMMITTED` there too. A server with `binlog_format=STATEMENT` refuses writes at
+  that level.
 - Breaking: a write or transaction whose `COMMIT` got no definite answer fails with
   `:transaction_outcome_unknown`, and its connection is closed. Before, it was
   `:transaction_failed` for a write and `:commit_outcome_unknown` for a transaction, and

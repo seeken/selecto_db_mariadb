@@ -70,13 +70,15 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   end
 
   @doc false
-  # The statement that asks the guards of an insert alone: for a generated key
+  # The statement that asks the guards of an insert alone. It waits for another
+  # transaction's uncommitted row of the key. For the key of a written row
   # (ReferenceGuards.for_key/3), or where the insert failed before they were read.
   def compile_key_check(%Command{} = command, opts) do
     opts = with_field_types(opts, command.metadata)
 
     with {:ok, assignments} <- compile_assignments(command.assignments, opts),
-         {:ok, guards} <- compile_foreign_key_guards(command.metadata, assignments) do
+         {:ok, guards} <-
+           compile_foreign_key_guards(command.metadata, assignments, " LOCK IN SHARE MODE") do
       {:ok,
        %{
          text: "SELECT CASE WHEN #{guards.text} THEN 1 ELSE 0 END",
@@ -561,7 +563,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   # belong to that tenant. Its columns are qualified by a subquery alias so a
   # column missing from the referenced relation fails instead of resolving to
   # the outer write target.
-  defp compile_foreign_key_guards(metadata, assignments) do
+  defp compile_foreign_key_guards(metadata, assignments, lock \\ "") do
     metadata
     |> ReferenceGuards.before()
     |> Enum.reduce_while({:ok, [], [], assignment_parameter_count(assignments)}, fn guard,
@@ -575,7 +577,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
            {:ok, tenant} <- foreign_key_guard_tenant(guard),
            {:ok, presence} <- guard_presence(guard, tenant) do
         {text, guard_params} =
-          foreign_key_guard_text(presence, relation, target_field, value, tenant)
+          foreign_key_guard_text(presence, relation, target_field, value, tenant, lock)
 
         {:cont, {:ok, [text | texts], params ++ guard_params, offset + length(guard_params)}}
       else
@@ -617,9 +619,9 @@ defmodule SelectoDBMariaDB.WriteCompiler do
     end
   end
 
-  defp foreign_key_guard_text(:required, relation, target_field, value, nil) do
+  defp foreign_key_guard_text(:required, relation, target_field, value, nil, lock) do
     {"EXISTS (SELECT 1 FROM #{quote_relation(relation)} WHERE " <>
-       "#{quote_identifier(target_field)} = ?)", [value]}
+       "#{quote_identifier(target_field)} = ?#{lock})", [value]}
   end
 
   # The parent's tenant column compares by its stored bytes unless the domain
@@ -631,7 +633,8 @@ defmodule SelectoDBMariaDB.WriteCompiler do
          relation,
          target_field,
          value,
-         {tenant_field, tenant, mode}
+         {tenant_field, tenant, mode},
+         lock
        ) do
     alias_name = quote_identifier("selecto_fk_parent")
     tenant_column = "#{alias_name}.#{quote_identifier(tenant_field)}"
@@ -642,7 +645,8 @@ defmodule SelectoDBMariaDB.WriteCompiler do
        presence,
        "SELECT 1 FROM #{quote_relation(relation)} AS #{alias_name}",
        "#{alias_name}.#{quote_identifier(target_field)} = ?",
-       tenant_text
+       tenant_text,
+       lock
      ), [value | tenant_params]}
   end
 
@@ -675,10 +679,11 @@ defmodule SelectoDBMariaDB.WriteCompiler do
 
   # A guard with `presence: :optional` takes a missing row, but none of the key
   # that is not the tenant's.
-  defp guard_exists(:required, from, key, scope), do: "EXISTS (#{from} WHERE #{key} AND #{scope})"
+  defp guard_exists(:required, from, key, scope, lock),
+    do: "EXISTS (#{from} WHERE #{key} AND #{scope}#{lock})"
 
-  defp guard_exists(:optional, from, key, scope),
-    do: "NOT EXISTS (#{from} WHERE #{key} AND NOT COALESCE(#{scope}, FALSE))"
+  defp guard_exists(:optional, from, key, scope, lock),
+    do: "NOT EXISTS (#{from} WHERE #{key} AND NOT COALESCE(#{scope}, FALSE)#{lock})"
 
   defp any_of([text]), do: text
   defp any_of(texts), do: "(#{Enum.join(texts, " OR ")})"

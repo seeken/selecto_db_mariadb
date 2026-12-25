@@ -85,6 +85,91 @@ defmodule SelectoDBMariaDB.SharedKeyReferenceIntegrationTest do
     end
   end
 
+  # Two tenants write one key at the same moment, to one table each.
+  test "concurrent writes of a shared key see each other", %{db: db} do
+    [[database]] = sql(db, "SELECT DATABASE()")
+
+    for level <- ["REPEATABLE READ", "READ COMMITTED"],
+        {key, row} <- [{"", %{"id" => 42}}, {"AUTO_INCREMENT", %{}}] do
+      for table <- ["members", "cards"] do
+        sql(db, "DROP TABLE IF EXISTS #{table}")
+        sql(db, "CREATE TABLE #{table} (id INTEGER #{key} PRIMARY KEY, tenant_id INTEGER)")
+      end
+
+      [first, second] =
+        for _ <- 1..2 do
+          options = Keyword.merge(connection_options(), database: database, pool_size: 1)
+          {:ok, connection} = Adapter.connect(options)
+          sql(connection, "SET SESSION TRANSACTION ISOLATION LEVEL #{level}")
+          connection
+        end
+
+      insert = fn connection, table, other, tenant ->
+        domain = sharing(table, other)
+        engine = domain |> Selecto.configure!(connection, adapter: Adapter)
+
+        write(
+          :insert,
+          Map.put(row, "tenant_id", tenant),
+          Selecto.with_tenant(engine, tenant),
+          domain
+        )
+      end
+
+      {:ok, other} =
+        MyXQL.transaction(first, fn transaction ->
+          assert {:ok, _result} = insert.(transaction, "members", "cards", 7)
+          other = Task.async(fn -> insert.(second, "cards", "members", 8) end)
+          # It ends at once, or waits for this transaction.
+          Task.yield(other, 1_000) || other
+        end)
+
+      answer = if match?(%Task{}, other), do: Task.await(other), else: elem(other, 1)
+      assert {level, key, {:error, %{type: :cardinality_mismatch}}} = {level, key, answer}
+      assert sql(db, "SELECT tenant_id FROM members") == [[7]]
+      assert sql(db, "SELECT tenant_id FROM cards") == []
+
+      # Users and their profiles, side by side: other keys do not hold each other up.
+      for {connection, worker} <- [{first, 0}, {second, 1}] do
+        Task.async(fn ->
+          for id <- 101..140//2, {table, other} <- [{"members", "cards"}, {"cards", "members"}] do
+            domain = sharing(table, other)
+            engine = domain |> Selecto.configure!(connection, adapter: Adapter)
+            row = %{"id" => id + worker, "tenant_id" => 7}
+            assert {:ok, _result} = write(:insert, row, Selecto.with_tenant(engine, 7), domain)
+          end
+        end)
+      end
+      |> Task.await_many(30_000)
+
+      shared = "SELECT count(*) FROM members JOIN cards ON cards.id = members.id"
+      assert {level, key, sql(db, shared)} == {level, key, [[40]]}
+
+      for connection <- [first, second], do: Adapter.disconnect(connection)
+    end
+  end
+
+  # At REPEATABLE READ the check of a key would hold off the keys next to it.
+  test "a write's own transaction is READ COMMITTED, a host's keeps its level", %{db: db} do
+    sql(db, "CREATE TABLE levels (level VARCHAR(30))")
+
+    # InnoDB shows a list of transactions that is up to 0.1 seconds old.
+    MyXQL.query!(
+      db,
+      "CREATE TRIGGER teams_level AFTER INSERT ON teams FOR EACH ROW BEGIN DO SLEEP(0.2); " <>
+        "INSERT INTO levels SELECT trx_isolation_level FROM information_schema.INNODB_TRX " <>
+        "WHERE trx_mysql_thread_id = CONNECTION_ID(); END",
+      [],
+      query_type: :text
+    )
+
+    teams = domain("teams", tenant_id: :integer)
+    insert = &write(:insert, %{"id" => &2, "tenant_id" => 7}, configure(teams, &1), teams)
+    assert {:ok, _result} = insert.(db, 1)
+    assert {:ok, {:ok, _result}} = MyXQL.transaction(db, &insert.(&1, 2))
+    assert sql(db, "SELECT level FROM levels") == [["READ COMMITTED"], ["REPEATABLE READ"]]
+  end
+
   # Tenant 8 has a user 5, and tenant 7 may have one too.
   test "a pair of tenant columns gives each tenant its own rows of the key", %{db: db} do
     pair = %{source_scope_key: :tenant_id, target_scope_key: :tenant_id}
@@ -168,6 +253,8 @@ defmodule SelectoDBMariaDB.SharedKeyReferenceIntegrationTest do
     end
   end
 
+  defp configure(domain, db), do: Selecto.configure!(domain, db, adapter: Adapter)
+
   defp write(write, profile, engine, domain \\ profiles())
 
   defp write(:insert, profile, engine, domain) do
@@ -194,6 +281,21 @@ defmodule SelectoDBMariaDB.SharedKeyReferenceIntegrationTest do
   defp sql(db, statement) do
     {:ok, result} = Adapter.execute(db, statement, [], [])
     result.rows
+  end
+
+  defp sharing(table, other) do
+    association = %{
+      queryable: :other,
+      field: :other,
+      owner_key: :id,
+      related_key: :id,
+      cardinality: :one
+    }
+
+    table
+    |> domain(tenant_id: :integer)
+    |> Map.put(:schemas, %{other: source(other, id: :integer, tenant_id: :integer)})
+    |> put_in([:source, :associations], %{other: association})
   end
 
   defp profiles do

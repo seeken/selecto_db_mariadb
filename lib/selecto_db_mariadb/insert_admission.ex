@@ -245,26 +245,64 @@ defmodule SelectoDBMariaDB.InsertAdmission do
   def guarded_insert(result, _connection, _command, _execute, _opts), do: result
 
   @doc false
-  # Holds the key that the database made for the new row to its reference guards. Only
-  # the statement's own AUTO_INCREMENT value names that row; any other default does not.
-  def check_generated_key(connection, command, insert_result, execute, opts) do
+  # Holds the key of a new row to its reference guards. Only the statement's own
+  # AUTO_INCREMENT value names a row whose key the database made; any other default does
+  # not. An assigned key that another table shares is checked once more: of two writes of
+  # it, neither sees the other's row before that is committed, and the later one waits
+  # here.
+  def check_written_key(connection, command, insert_result, execute, opts) do
     case ReferenceGuards.generated_key(command) do
-      nil -> :ok
-      key -> check_generated_key(connection, command, key, insert_result, execute, opts)
+      nil -> check_assigned_key(connection, command, insert_result, execute, opts)
+      key -> check_written_key(connection, command, key, insert_result, execute, opts)
     end
   end
 
-  defp check_generated_key(connection, command, key, insert_result, execute, opts) do
+  defp check_assigned_key(
+         connection,
+         %Command{operation: operation} = command,
+         result,
+         execute,
+         opts
+       )
+       when operation in [:insert, :upsert] do
+    guards =
+      command.metadata |> ReferenceGuards.before() |> Enum.filter(&(&1[:presence] == :optional))
+
+    checked = %{command | metadata: Map.put(command.metadata || %{}, :foreign_key_guards, guards)}
+
+    if guards == [] or result.num_rows == 0,
+      do: :ok,
+      else: key_allowed(connection, checked, execute, opts)
+  end
+
+  defp check_assigned_key(_connection, _command, _result, _execute, _opts), do: :ok
+
+  defp key_allowed(connection, checked, execute, opts) do
+    case allowed?(connection, checked, execute, opts) do
+      {:ok, true} -> :ok
+      {:ok, false} -> ReferenceGuards.refused()
+      error -> error
+    end
+  end
+
+  defp allowed?(connection, checked, execute, opts) do
+    with {:ok, statement} <- WriteCompiler.compile_key_check(checked, opts),
+         {:ok, %{rows: [[allowed]]}} <-
+           execute.(connection, statement.text, statement.params, opts),
+         do: {:ok, allowed == 1}
+  end
+
+  defp check_written_key(connection, command, key, insert_result, execute, opts) do
     with true <- Regex.match?(@identifier, key),
          {:ok, schema, table} <- relation(command.relation),
          {:ok, column} <- key_column(connection, schema, table, key, execute, opts),
          {:ok, value} <- key_value(command, key, column, insert_result) do
-      ReferenceGuards.check_keys(command, key, [%{key => value}], fn checked ->
-        with {:ok, statement} <- WriteCompiler.compile_key_check(checked, opts),
-             {:ok, %{rows: [[allowed]]}} <-
-               execute.(connection, statement.text, statement.params, opts),
-             do: {:ok, allowed == 1}
-      end)
+      ReferenceGuards.check_keys(
+        command,
+        key,
+        [%{key => value}],
+        &allowed?(connection, &1, execute, opts)
+      )
     else
       _unknown -> ReferenceGuards.unknown_key(key)
     end
