@@ -22,6 +22,9 @@ defmodule SelectoDBMariaDB.Session do
   #   reads would come back short with nothing to say so.
   # - div_precision_increment is the default, or an AVG changes.
   #
+  # Its time limit for a statement is read last: one with a limit of its own (timed/3)
+  # keeps to the stricter of the two (capped/2).
+  #
   # Anything else is refused before the statement runs, with an error naming
   # only the failing setting.
 
@@ -37,7 +40,8 @@ defmodule SelectoDBMariaDB.Session do
            "@@session.character_set_client, @@session.character_set_connection, " <>
            "@@session.character_set_results, @@session.sql_mode, @@session.autocommit, " <>
            "@@session.system_versioning_asof, @@session.sql_select_limit, " <>
-           "@@session.div_precision_increment"
+           "@@session.div_precision_increment, " <>
+           "CAST(CEILING(@@session.max_statement_time * 1000) AS UNSIGNED)"
 
   @no_select_limit 18_446_744_073_709_551_615
   @div_precision 4
@@ -90,8 +94,8 @@ defmodule SelectoDBMariaDB.Session do
     checkout(
       conn,
       fn checked_out ->
-        with {:ok, _before} <- state(checked_out, opts) do
-          fun.(checked_out)
+        with {:ok, before} <- state(checked_out, opts) do
+          work(fun, checked_out, before)
         end
       end,
       opts
@@ -106,11 +110,11 @@ defmodule SelectoDBMariaDB.Session do
     checkout(
       conn,
       fn checked_out ->
-        with {:ok, _before} <- state(checked_out, opts) do
+        with {:ok, before} <- state(checked_out, opts) do
           if DBConnection.status(checked_out) == :idle do
-            ended(checked_out, fn -> fun.(checked_out) end, opts)
+            ended(checked_out, fn -> work(fun, checked_out, before) end, opts)
           else
-            fun.(checked_out)
+            work(fun, checked_out, before)
           end
         end
       end,
@@ -126,17 +130,33 @@ defmodule SelectoDBMariaDB.Session do
       fn checked_out ->
         if host_text?(opts) do
           with {:ok, before} <- host_state(checked_out, opts) do
-            guarded_read(checked_out, query, before, fn -> fun.(checked_out) end, opts)
+            guarded_read(
+              checked_out,
+              query,
+              before,
+              fn -> work(fun, checked_out, before) end,
+              opts
+            )
           end
         else
           with {:ok, before} <- state(checked_out, opts) do
-            guarded_read(checked_out, query, before, fn -> fun.(checked_out) end, opts)
+            guarded_read(
+              checked_out,
+              query,
+              before,
+              fn -> work(fun, checked_out, before) end,
+              opts
+            )
           end
         end
       end,
       opts
     )
   end
+
+  # A statement that takes a time limit gets the session's too (capped/2).
+  defp work(fun, checked_out, before) when is_function(fun, 2), do: fun.(checked_out, before)
+  defp work(fun, checked_out, _before), do: fun.(checked_out)
 
   @doc false
   # Text wholly the host's: no compile stamped it, and no compile carried it as a
@@ -578,9 +598,24 @@ defmodule SelectoDBMariaDB.Session do
   def time_left(opts) do
     case Keyword.get(opts, :selecto_deadline) do
       nil -> nil
-      deadline -> (deadline - now()) |> max(1) |> min(@longest_limit)
+      deadline -> (deadline - now()) |> max(1) |> min(opts[:selecto_longest] || @longest_limit)
     end
   end
+
+  @doc false
+  # The options of a stream's statement, sent now. Only a public read has a limit.
+  def timed_stream(conn, opts, session) do
+    opts = if opts[:selecto_public_read] == true, do: timed(conn, opts, true), else: opts
+    capped(opts, session)
+  end
+
+  @doc false
+  # The limit of a statement stands in for that of the session, so a stricter one of the
+  # session has to be in it.
+  def capped(opts, %{time_limit: limit}) when is_integer(limit) and limit > 0,
+    do: Keyword.put(opts, :selecto_longest, min(limit, @longest_limit))
+
+  def capped(opts, _session), do: opts
 
   @doc false
   # DBConnection ignores a per-call timeout on a connection the caller holds, so
@@ -770,9 +805,9 @@ defmodule SelectoDBMariaDB.Session do
   # What text wholly the host's reads first (R71): only the encoding decides.
   def host_state(conn, opts \\ []) do
     case state_row(conn, opts) do
-      {:ok, [time_zone, _, client, connection, results, sql_mode, autocommit, _, _, _]} ->
+      {:ok, [time_zone, _, client, connection, results, sql_mode, autocommit, _, _, _, limit]} ->
         if Enum.all?([client, connection, results], &(&1 == "utf8mb4")),
-          do: {:ok, %{time_zone: time_zone, sql_mode: sql_mode, autocommit: autocommit}},
+          do: {:ok, read_state(time_zone, sql_mode, autocommit, limit)},
           else: refuse(:character_set)
 
       {:ok, _unreadable} ->
@@ -784,13 +819,16 @@ defmodule SelectoDBMariaDB.Session do
   end
 
   @doc false
-  # The checked session state: `%{time_zone, sql_mode, autocommit}`.
+  # The checked session state: `%{time_zone, sql_mode, autocommit, time_limit}`, the last
+  # in milliseconds, 0 for none.
   def state(conn, opts \\ []) do
     case state_row(conn, opts) do
       {:ok, [time_zone, _, _, _, _, sql_mode, autocommit | settings] = row} ->
+        {limit, settings} = List.pop_at(settings, -1)
+
         with :ok <- check(Enum.take(row, 6)),
              :ok <- read_settings(settings) do
-          {:ok, %{time_zone: time_zone, sql_mode: sql_mode, autocommit: autocommit}}
+          {:ok, read_state(time_zone, sql_mode, autocommit, limit)}
         end
 
       {:ok, _unreadable} ->
@@ -800,6 +838,14 @@ defmodule SelectoDBMariaDB.Session do
         error
     end
   end
+
+  defp read_state(time_zone, sql_mode, autocommit, time_limit),
+    do: %{
+      time_zone: time_zone,
+      sql_mode: sql_mode,
+      autocommit: autocommit,
+      time_limit: time_limit
+    }
 
   defp state_row(conn, opts) do
     opts = [query_type: :text] ++ Keyword.take(opts, [:timeout])

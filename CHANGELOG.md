@@ -7,6 +7,11 @@
 - Fixed, with the matching `selecto`: a set operation whose operand has a CTE, and the category
   `:fulltext_index_missing` of a search without its index. A limited subquery in `IN`, `ANY` or
   `ALL` is refused as `:unsupported_feature`.
+- Breaking: a read for a public caller ends after five seconds with `:query_timeout`. Set
+  `public_read_timeout` on the engine to change it, or to `0` for no limit. Before, it had the
+  limits of any other read. The host's own reads are as before.
+- Fixed: a stricter `max_statement_time` of the session holds beside the `:timeout` of a read. Before,
+  the longer `:timeout` replaced it. Both need the matching `selecto`.
 - Breaking: a write or transaction whose `COMMIT` got no definite answer fails with
   `:transaction_outcome_unknown`, and its connection is closed. Before, it was
   `:transaction_failed` for a write and `:commit_outcome_unknown` for a transaction, and

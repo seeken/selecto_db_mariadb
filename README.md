@@ -220,6 +220,10 @@ provides:
   Without a `:timeout` a pool gets the driver's 15 seconds, and a connection you
   hold only the limit of its own checkout. A statement that does not end on a
   connection you hold closes it, which rolls your transaction back.
+- A read that passed `Selecto.Tenant.require_read_boundary/2`, as those of an API do, ends
+  after five seconds with `:query_timeout`. `public_read_timeout: 2_000` on
+  `Selecto.configure!/3` changes that, `0` switches it off, and a `:timeout` of the read
+  itself counts instead. A stricter `max_statement_time` of the session stays.
 - Strict-mode value errors are `:data_violation`. Deadlocks and lock wait
   timeouts are `:deadlock_detected` and `:lock_timeout`, and the caller may
   retry them. Zero or out-of-range stored dates fail the read as a query

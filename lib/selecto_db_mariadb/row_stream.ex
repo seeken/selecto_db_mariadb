@@ -22,7 +22,8 @@ defmodule SelectoDBMariaDB.RowStream do
 
   @default_max_rows 500
 
-  def open(conn, statement, params, opts) do
+  # `statement` gives the text for the checked session.
+  def open(conn, statement, params, opts) when is_function(statement, 1) do
     max_rows = Keyword.get(opts, :max_rows, @default_max_rows)
     stream_timeout = Keyword.get(opts, :stream_timeout, 30_000)
     receive_timeout = Keyword.get(opts, :receive_timeout, 60_000)
@@ -48,6 +49,8 @@ defmodule SelectoDBMariaDB.RowStream do
                        do: Session.host_state(checked_out),
                        else: Session.state(checked_out)
                      ) do
+                statement = statement.(session)
+
                 cursor = fn ->
                   checked_out
                   |> MyXQL.stream(statement, params,

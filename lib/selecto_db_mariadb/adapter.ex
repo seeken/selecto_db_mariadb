@@ -169,6 +169,9 @@ defmodule SelectoDBMariaDB.Adapter do
   end
 
   @impl true
+  def public_read_timeout, do: 5_000
+
+  @impl true
   # A read-only server-side cursor; see SelectoDBMariaDB.RowStream for the
   # connection-ownership rules.
   def stream(connection, query, params, opts) do
@@ -183,16 +186,17 @@ defmodule SelectoDBMariaDB.Adapter do
 
     # The text as the host wrote it: statement/1 only prefixes what is sent.
     opts = Keyword.put(opts, :selecto_statement, {normalize_query(query), params})
+    statement = &statement(query, Session.timed_stream(connection, opts, &1))
 
     cond do
       not dependency_available?() ->
         {:error, @missing_dependency}
 
       is_pid(connection) and Process.alive?(connection) ->
-        SelectoDBMariaDB.RowStream.open(connection, statement(query, opts), params, opts)
+        SelectoDBMariaDB.RowStream.open(connection, statement, params, opts)
 
       is_atom(connection) and not is_nil(connection) and is_pid(Process.whereis(connection)) ->
-        SelectoDBMariaDB.RowStream.open(connection, statement(query, opts), params, opts)
+        SelectoDBMariaDB.RowStream.open(connection, statement, params, opts)
 
       true ->
         {:error, {:invalid_connection, connection}}
@@ -299,7 +303,7 @@ defmodule SelectoDBMariaDB.Adapter do
         route(
           connection,
           query,
-          &execute_unchecked(&1, query, params, opts),
+          &execute_unchecked(&1, query, params, Session.capped(opts, &2)),
           Keyword.put(opts, :selecto_statement, {normalize_query(query), params})
         )
       end
