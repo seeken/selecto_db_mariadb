@@ -113,7 +113,8 @@ defmodule SelectoDBMariaDB.UpsertIntegrationTest do
             MyXQL.transaction(other, fn tx ->
               MyXQL.query!(tx, "UPDATE items SET name = 'o' WHERE id >= 10", [])
               MyXQL.query!(tx, "INSERT INTO items VALUES (50, 'n', 'other session')", [])
-              send(parent, :inserted)
+              [[peer]] = MyXQL.query!(tx, "SELECT CONNECTION_ID()", []).rows
+              send(parent, {:inserted, peer})
 
               receive do
                 :go -> MyXQL.query(tx, "UPDATE items SET name = 'o' WHERE code = 'b'", [])
@@ -123,9 +124,9 @@ defmodule SelectoDBMariaDB.UpsertIntegrationTest do
 
         MyXQL.transaction(conn, fn tx ->
           MyXQL.query!(tx, "UPDATE items SET name = 'host' WHERE code = 'b'", [])
-          assert_receive :inserted, 5_000
+          assert_receive {:inserted, peer}, 5_000
           send(blocker.pid, :go)
-          Process.sleep(300)
+          InnoDBWait.await_lock(tx, peer)
 
           written = Adapter.execute_write_unsafe(tx, upsert(51, "n", "host"), [])
           send(parent, {:written, written})

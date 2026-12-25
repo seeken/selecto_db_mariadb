@@ -63,7 +63,7 @@ defmodule SelectoDBMariaDB.CallLimitIntegrationTest do
       |> Selecto.with_tenant(%{tenant_id: 1, tenant_field: "tenant_id"})
       |> Selecto.require_tenant_filter("tenant_id", 1)
 
-    %{engine: engine, relay: relay, direct: direct}
+    %{engine: engine, relay: relay, direct: direct, pool: pool}
   end
 
   test "a read's timeout covers the whole call", %{engine: engine, relay: relay} do
@@ -83,6 +83,15 @@ defmodule SelectoDBMariaDB.CallLimitIntegrationTest do
     end
 
     assert {:ok, {[[1]], _columns, _aliases}} = Selecto.execute(query)
+  end
+
+  test "halting a raw stream drops a silent connection before the next read", context do
+    %{pool: pool, engine: engine, relay: relay} = context
+    sql = "SELECT id FROM #{@table} WHERE tenant_id = 1 ORDER BY id"
+    assert {:ok, stream, _} = Adapter.stream(pool, sql, [], max_rows: 1, queue_timeout: 2_000)
+    silence(relay)
+    assert [[1]] = Enum.take(stream, 1)
+    assert {:ok, {[[1]], _, _}} = Selecto.execute(Selecto.select(engine, ["id"]), timeout: 1_000)
   end
 
   test "a stream's timeout covers what is sent before it opens", %{engine: engine, relay: relay} do

@@ -86,7 +86,7 @@ defmodule SelectoDBMariaDB.RowStream do
                         :selecto_statement
                       ])
                     ),
-                  else: cursor.()
+                  else: Session.raw_cursor(checked_out, cursor, stream_timeout)
               end
               |> case do
                 {:error, error} -> {:producer_failed, error}

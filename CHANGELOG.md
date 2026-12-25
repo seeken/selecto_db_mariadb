@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: a stream of host SQL that its reader stops early asks the server for an answer before
+  the connection goes back to the pool, and closes it if there is none within a second. Before,
+  the next read got a connection that did not answer. A stream read to its end costs nothing more.
 - Fixed: `introspect_table/3` gives one association for a foreign key of several columns, by
   the column that is not the tenant's, and pairs a second column as `source_scope_key` and
   `target_scope_key`. `unpaired_keys` lists any further columns. Before, each

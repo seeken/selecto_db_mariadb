@@ -612,6 +612,20 @@ defmodule SelectoDBMariaDB.Session do
   end
 
   @doc false
+  # A read of host SQL has no ROLLBACK to say, after a stop by its consumer, that the
+  # server still answers: closing a cursor has no reply, and its last rows may have come
+  # long ago. So the connection is asked once, and closes if nothing comes back. A cursor
+  # read to its end was answered just now.
+  def raw_cursor(conn, cursor, timeout) do
+    cursor.()
+  catch
+    :throw, stopped ->
+      ask = fn -> MyXQL.query(conn, "SELECT 1", [], query_type: :text) end
+      _ = cut_off(conn, ask, min(timeout, @client_grace))
+      :erlang.raise(:throw, stopped, __STACKTRACE__)
+  end
+
+  @doc false
   # The options of a stream's statement, sent now. Only a public read has a limit.
   def timed_stream(conn, opts, session) do
     opts = if opts[:selecto_public_read] == true, do: timed(conn, opts, true), else: opts

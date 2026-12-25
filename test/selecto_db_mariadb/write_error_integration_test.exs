@@ -81,7 +81,8 @@ defmodule SelectoDBMariaDB.WriteErrorIntegrationTest do
           Task.async(fn ->
             MyXQL.transaction(other, fn tx ->
               MyXQL.query!(tx, "UPDATE items SET code = 'o' WHERE id >= 2", [])
-              send(parent, :other_locked)
+              [[peer]] = MyXQL.query!(tx, "SELECT CONNECTION_ID()", []).rows
+              send(parent, {:other_locked, peer})
 
               receive do
                 :go -> MyXQL.query(tx, "UPDATE items SET code = 'o' WHERE id = 1", [])
@@ -92,10 +93,10 @@ defmodule SelectoDBMariaDB.WriteErrorIntegrationTest do
         result =
           MyXQL.transaction(conn, fn tx ->
             MyXQL.query!(tx, "UPDATE items SET code = 'h' WHERE id = 1", [])
-            assert_receive :other_locked, 5_000
+            assert_receive {:other_locked, peer}, 5_000
             send(blocker.pid, :go)
             # Let the other session queue on row 1 before closing the cycle.
-            Process.sleep(300)
+            InnoDBWait.await_lock(tx, peer)
 
             written = Adapter.execute_write_unsafe(tx, update(2, "x"), [])
             send(parent, {:written, written})
@@ -133,7 +134,8 @@ defmodule SelectoDBMariaDB.WriteErrorIntegrationTest do
           Task.async(fn ->
             MyXQL.transaction(other, fn tx ->
               MyXQL.query!(tx, "UPDATE items SET code = 'o' WHERE id >= 2", [])
-              send(parent, :other_locked)
+              [[peer]] = MyXQL.query!(tx, "SELECT CONNECTION_ID()", []).rows
+              send(parent, {:other_locked, peer})
 
               receive do
                 :go -> MyXQL.query(tx, "UPDATE items SET code = 'o' WHERE id = 1", [])
@@ -144,10 +146,10 @@ defmodule SelectoDBMariaDB.WriteErrorIntegrationTest do
         result =
           MyXQL.transaction(conn, fn tx ->
             MyXQL.query!(tx, "UPDATE items SET code = 'h' WHERE id = 1", [])
-            assert_receive :other_locked, 5_000
+            assert_receive {:other_locked, peer}, 5_000
             send(blocker.pid, :go)
             # Let the other session queue on row 1 before closing the cycle.
-            Process.sleep(300)
+            InnoDBWait.await_lock(tx, peer)
 
             written = Adapter.execute_write_unsafe(tx, guarded_update(2, "x"), [])
             send(parent, {:written, written})
