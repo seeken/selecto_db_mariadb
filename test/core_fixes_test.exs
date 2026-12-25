@@ -40,4 +40,26 @@ defmodule CoreFixesMariadbTest do
     assert sql =~ "AS DATETIME"
     assert params == ["2026-03-15 00:00:00", "2026-03-16 00:00:00"]
   end
+
+  test "hours between dates are counted in UTC, and refused in another zone" do
+    query =
+      :compile_only
+      |> base(domain(:date))
+      |> Selecto.select([
+        {:computed_value,
+         ["hours_between", ["field", "at"], ["cast", ["literal", "2026-03-09", "string"], "date"]]}
+      ])
+
+    for query <- [query, Selecto.timezone(query, "UTC")] do
+      {sql, _, _} = Selecto.gen_sql(query, [])
+      assert sql =~ "TIMESTAMPDIFF"
+    end
+
+    refused =
+      assert_raise Selecto.Builder.ScopeRefusal, fn ->
+        query |> Selecto.timezone("America/Denver") |> Selecto.gen_sql([])
+      end
+
+    assert refused.error.details.unsupported_feature == :computed_value
+  end
 end
