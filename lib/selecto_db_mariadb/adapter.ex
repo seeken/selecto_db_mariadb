@@ -1697,6 +1697,7 @@ defmodule SelectoDBMariaDB.Adapter do
   def introspect_table(connection, table_name, opts \\ []) do
     include_associations = Keyword.get(opts, :include_associations, true)
     expand = Keyword.get(opts, :expand, false)
+    tenant_field = tenant_field(opts)
 
     with {:ok, schema} <- resolve_schema(connection, opts),
          {:ok, columns} <- get_columns(connection, table_name, schema),
@@ -1715,13 +1716,18 @@ defmodule SelectoDBMariaDB.Adapter do
             %{}
 
           expand ->
-            case build_expanded_associations(connection, table_name, schema, primary_key) do
+            case build_expanded_associations(
+                   connection,
+                   table_name,
+                   schema,
+                   tenant_field
+                 ) do
               {:ok, expanded_associations} -> expanded_associations
-              {:error, _reason} -> build_associations(foreign_keys)
+              {:error, _reason} -> build_associations(foreign_keys, tenant_field)
             end
 
           true ->
-            build_associations(foreign_keys)
+            build_associations(foreign_keys, tenant_field)
         end
 
       column_metadata =
@@ -1984,10 +1990,12 @@ defmodule SelectoDBMariaDB.Adapter do
     end
   end
 
-  defp build_associations(foreign_keys) do
-    Enum.into(foreign_keys, %{}, fn foreign_key ->
+  defp build_associations(foreign_keys, tenant_field) do
+    foreign_keys
+    |> key_pairs(&{&1.column_name, &1.foreign_column_name}, tenant_field)
+    |> Map.new(fn {foreign_key, keys} ->
       association_name =
-        foreign_key.column_name
+        keys.owner_key
         |> Atom.to_string()
         |> String.replace_suffix("_id", "")
         |> String.to_atom()
@@ -1995,7 +2003,7 @@ defmodule SelectoDBMariaDB.Adapter do
       related_module_name = table_name_to_module(foreign_key.foreign_table_name)
 
       {association_name,
-       %{
+       Map.merge(keys, %{
          type: :belongs_to,
          association_type: :belongs_to,
          related_schema: related_module_name,
@@ -2003,29 +2011,51 @@ defmodule SelectoDBMariaDB.Adapter do
          related_table: foreign_key.foreign_table_name,
          queryable: String.to_atom(foreign_key.foreign_table_name),
          field: association_name,
-         owner_key: foreign_key.column_name,
-         related_key: foreign_key.foreign_column_name,
          join_type: :inner,
          is_through: false,
          constraint_name: foreign_key.constraint_name
-       }}
+       })}
     end)
   end
 
-  defp build_expanded_associations(connection, table_name, schema, primary_key) do
+  # Each foreign key with the columns that its association pairs, in the order of the key.
+  # An association has a place for one pair (`owner_key`, `related_key`) and for a second
+  # one (`source_scope_key`, `target_scope_key`). The tenant's pair comes last, and
+  # `unpaired_keys` names the pairs that are left.
+  defp key_pairs(foreign_keys, pair, tenant_field) do
+    foreign_keys
+    |> Enum.chunk_by(&{&1[:referencing_table], &1.constraint_name})
+    |> Enum.map(fn [foreign_key | _rest] = columns ->
+      {tenant, own} =
+        columns |> Enum.map(pair) |> Enum.split_with(&tenant_pair?(&1, tenant_field))
+
+      [{owner, related} | rest] = Enum.reverse(own) ++ tenant
+      {foreign_key, scope_keys(%{owner_key: owner, related_key: related}, rest)}
+    end)
+  end
+
+  defp scope_keys(keys, []), do: keys
+
+  defp scope_keys(keys, [{source, target} | unpaired]) do
+    keys = Map.merge(keys, %{source_scope_key: source, target_scope_key: target})
+    if unpaired == [], do: keys, else: Map.put(keys, :unpaired_keys, unpaired)
+  end
+
+  defp build_expanded_associations(connection, table_name, schema, tenant_field) do
     with {:ok, foreign_keys} <- get_foreign_keys(connection, table_name, schema),
          {:ok, reverse_foreign_keys} <- get_reverse_foreign_keys(connection, table_name, schema),
-         {:ok, junction_tables} <- detect_junction_tables(connection, schema) do
-      belongs_to = build_associations(foreign_keys)
-      primary_key_field = normalize_primary_key(primary_key)
+         {:ok, junction_tables} <- detect_junction_tables(connection, schema, tenant_field) do
+      belongs_to = build_associations(foreign_keys, tenant_field)
 
       has_many =
-        Enum.into(reverse_foreign_keys, %{}, fn reverse_foreign_key ->
+        reverse_foreign_keys
+        |> key_pairs(&{&1.referenced_column, &1.referencing_column}, tenant_field)
+        |> Map.new(fn {reverse_foreign_key, keys} ->
           association_name = String.to_atom(reverse_foreign_key.referencing_table)
           related_module_name = table_name_to_module(reverse_foreign_key.referencing_table)
 
           {association_name,
-           %{
+           Map.merge(keys, %{
              type: :has_many,
              association_type: :has_many,
              related_schema: related_module_name,
@@ -2033,65 +2063,80 @@ defmodule SelectoDBMariaDB.Adapter do
              related_table: reverse_foreign_key.referencing_table,
              queryable: String.to_atom(reverse_foreign_key.referencing_table),
              field: association_name,
-             owner_key: primary_key_field,
-             related_key: reverse_foreign_key.referencing_column,
              join_type: :left,
              is_through: false,
              constraint_name: reverse_foreign_key.constraint_name
-           }}
+           })}
         end)
 
       many_to_many =
         junction_tables
         |> Enum.filter(fn junction -> table_name in junction.tables end)
-        |> Enum.flat_map(fn junction ->
-          {this_foreign_keys, other_foreign_keys} =
-            Enum.split_with(junction.foreign_keys, fn foreign_key ->
-              foreign_key.foreign_table_name == table_name
-            end)
-
-          Enum.map(other_foreign_keys, fn other_foreign_key ->
-            association_name = String.to_atom(other_foreign_key.foreign_table_name)
-            related_module_name = table_name_to_module(other_foreign_key.foreign_table_name)
-
-            owner_foreign_key =
-              case this_foreign_keys do
-                [foreign_key | _] -> foreign_key.column_name
-                _ -> primary_key_field
-              end
-
-            {association_name,
-             %{
-               type: :many_to_many,
-               association_type: :many_to_many,
-               related_schema: related_module_name,
-               related_module_name: related_module_name,
-               related_table: other_foreign_key.foreign_table_name,
-               queryable: String.to_atom(other_foreign_key.foreign_table_name),
-               field: association_name,
-               owner_key: primary_key_field,
-               related_key: other_foreign_key.foreign_column_name,
-               join_type: :left,
-               is_through: false,
-               join_through: junction.table,
-               join_keys: [
-                 {owner_foreign_key, primary_key_field},
-                 {other_foreign_key.column_name, other_foreign_key.foreign_column_name}
-               ]
-             }}
-          end)
-        end)
-        |> Enum.into(%{})
+        |> Enum.flat_map(&junction_associations(&1, table_name))
+        |> Map.new()
 
       {:ok, belongs_to |> Map.merge(has_many) |> Map.merge(many_to_many)}
     end
   end
 
-  defp detect_junction_tables(connection, schema) do
+  defp junction_associations(junction, table_name) do
+    {this_foreign_keys, other_foreign_keys} =
+      Enum.split_with(junction.foreign_keys, fn foreign_key ->
+        foreign_key.foreign_table_name == table_name
+      end)
+
+    for this <- Enum.take(this_foreign_keys, 1), other <- other_foreign_keys do
+      association_name = String.to_atom(other.foreign_table_name)
+      related_module_name = table_name_to_module(other.foreign_table_name)
+
+      association = %{
+        type: :many_to_many,
+        association_type: :many_to_many,
+        related_schema: related_module_name,
+        related_module_name: related_module_name,
+        related_table: other.foreign_table_name,
+        queryable: association_name,
+        field: association_name,
+        owner_key: this.foreign_column_name,
+        related_key: other.foreign_column_name,
+        join_type: :left,
+        is_through: false,
+        join_through: junction.table,
+        join_keys: [
+          {this.column_name, this.foreign_column_name},
+          {other.column_name, other.foreign_column_name}
+        ]
+      }
+
+      {association_name,
+       Map.merge(association, junction_scope(junction.tenant_keys, this, other))}
+    end
+  end
+
+  # The tenant's columns, where both foreign keys of the join table have them.
+  defp junction_scope(tenant_keys, this, other) do
+    keys =
+      for foreign_key <- [this, other],
+          do: Enum.find(tenant_keys, &(&1.constraint_name == foreign_key.constraint_name))
+
+    case keys do
+      [%{column_name: column} = source, %{column_name: column} = target] ->
+        %{
+          source_scope_key: source.foreign_column_name,
+          through_scope_key: column,
+          target_scope_key: target.foreign_column_name
+        }
+
+      _not_both ->
+        %{}
+    end
+  end
+
+  defp detect_junction_tables(connection, schema, tenant_field) do
     with {:ok, tables} <- list_tables(connection, schema: schema) do
       junction_tables =
         Enum.flat_map(tables, fn table ->
-          case analyze_junction_table(connection, table, schema) do
+          case analyze_junction_table(connection, table, schema, tenant_field) do
             {:ok, junction_table} -> [junction_table]
             _ -> []
           end
@@ -2101,11 +2146,16 @@ defmodule SelectoDBMariaDB.Adapter do
     end
   end
 
-  defp analyze_junction_table(connection, table, schema) do
+  defp analyze_junction_table(connection, table, schema, tenant_field) do
     with {:ok, columns} <- get_columns(connection, table, schema),
          {:ok, foreign_keys} <- get_foreign_keys(connection, table, schema),
          {:ok, primary_key} <- get_primary_key(connection, table, schema),
-         true <- junction_table?(columns, foreign_keys) do
+         {tenant_keys, foreign_keys} =
+           Enum.split_with(
+             foreign_keys,
+             &tenant_pair?({&1.column_name, &1.foreign_column_name}, tenant_field)
+           ),
+         true <- junction_table?(columns, foreign_keys, tenant_field) do
       primary_key_fields = normalize_primary_keys(primary_key)
       foreign_key_fields = Enum.map(foreign_keys, & &1.column_name)
       all_fields = Enum.map(columns, & &1.column_name)
@@ -2114,6 +2164,7 @@ defmodule SelectoDBMariaDB.Adapter do
        %{
          table: table,
          foreign_keys: foreign_keys,
+         tenant_keys: tenant_keys,
          primary_key: primary_key,
          extra_columns: all_fields -- Enum.uniq(primary_key_fields ++ foreign_key_fields),
          tables: Enum.map(foreign_keys, & &1.foreign_table_name)
@@ -2124,7 +2175,15 @@ defmodule SelectoDBMariaDB.Adapter do
     end
   end
 
-  defp junction_table?(columns, foreign_keys) do
+  # The column that says whose row it is, by the name that a generated domain looks for.
+  defp tenant_field(opts), do: to_string(opts[:tenant_field] || "tenant_id")
+
+  # A join table may have a tenant column, with a foreign key of its own or as part of
+  # the other two.
+  defp tenant_pair?({column, foreign_column}, tenant_field),
+    do: tenant_field in [Atom.to_string(column), Atom.to_string(foreign_column)]
+
+  defp junction_table?(columns, foreign_keys, tenant_field) do
     foreign_key_fields = MapSet.new(Enum.map(foreign_keys, & &1.column_name))
 
     data_fields =
@@ -2133,16 +2192,12 @@ defmodule SelectoDBMariaDB.Adapter do
       |> Enum.reject(fn field ->
         field_name = Atom.to_string(field)
 
-        field_name in ["id", "inserted_at", "updated_at", "created_at"] or
+        field_name in ["id", "inserted_at", "updated_at", "created_at", tenant_field] or
           String.ends_with?(field_name, "_at")
       end)
 
     length(foreign_keys) == 2 and Enum.all?(data_fields, &MapSet.member?(foreign_key_fields, &1))
   end
-
-  defp normalize_primary_key([primary_key | _]), do: primary_key
-  defp normalize_primary_key(primary_key) when is_atom(primary_key), do: primary_key
-  defp normalize_primary_key(_), do: :id
 
   defp normalize_primary_keys(primary_key) when is_list(primary_key), do: primary_key
   defp normalize_primary_keys(primary_key) when is_atom(primary_key), do: [primary_key]

@@ -62,7 +62,7 @@ defmodule SelectoDBMariaDB.OuterJoinConditionsIntegrationTest do
     pairs(for({label, tenant} <- data.labels, own?.(tenant), do: label), fn label ->
       for {id, tenant, _kind} <- data.parts,
           own?.(tenant),
-          linked?(data, label, id, own?, shape),
+          _link <- links(data, label, id, own?, shape),
           do: id
     end)
   end
@@ -74,13 +74,18 @@ defmodule SelectoDBMariaDB.OuterJoinConditionsIntegrationTest do
     pairs(labels, fn label ->
       for {id, tenant, kind} <- data.parts,
           own?.(tenant),
-          if(shape == :direct, do: kind == label, else: linked?(data, label, id, own?, shape)),
+          _pair <-
+            if(shape == :direct,
+              do: List.duplicate(id, if(kind == label, do: 1, else: 0)),
+              else: links(data, label, id, own?, shape)
+            ),
           do: id
     end)
   end
 
-  defp linked?(data, label, part, own?, shape) do
-    Enum.any?(data.links, fn {_id, l, p, tenant, active} ->
+  # A pair counts as often as the join table stores it.
+  defp links(data, label, part, own?, shape) do
+    Enum.filter(data.links, fn {_id, l, p, tenant, active} ->
       l == label and p == part and own?.(tenant) and (shape != :active or active == 1)
     end)
   end

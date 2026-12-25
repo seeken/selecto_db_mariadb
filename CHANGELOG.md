@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Fixed: `introspect_table/3` gives one association for a foreign key of several columns, by
+  the column that is not the tenant's, and pairs a second column as `source_scope_key` and
+  `target_scope_key`. `unpaired_keys` lists any further columns. Before, each
+  column was an association of its own.
+  `has_many` and many-to-many associations use the column that the foreign key references,
+  not the first one of the primary key.
+- `introspect_table/3` with `expand: true` also finds a many-to-many association whose join
+  table has a tenant column, alone, with a foreign key of its own or as part of the other
+  two. `:tenant_field` names the column, `tenant_id` by default. Before, that association
+  was missing from a generated domain.
 - Fixed: the `:timeout` of a read or write limits the whole call. Before, the statement that
   first asks for the columns of a table had the driver's 15 seconds, so
   `Selecto.execute(query, timeout: 2_000)` waited 16 seconds for a server that did not

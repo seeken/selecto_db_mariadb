@@ -741,7 +741,7 @@ defmodule SelectoDBMariaDB.HostSessionIntegrationTest do
     conn = open()
     victim = id(conn)
     task = Task.async(fn -> Selecto.execute(selecto(conn, "hs_slow"), timeout: 8_000) end)
-    Process.sleep(300)
+    await_sleep(other, victim)
     sql(other, "KILL QUERY #{victim}")
 
     assert {:error, %{details: %{category: :query_canceled, code: 1317}}} =
@@ -785,6 +785,25 @@ defmodule SelectoDBMariaDB.HostSessionIntegrationTest do
     assert sql(conn, "INSERT INTO hs_log VALUES ('host')") == 1
     close(conn)
     assert sql(other, "SELECT COUNT(*) FROM hs_log") == [[1]]
+  end
+
+  # Until the server shows that the session sleeps in a statement.
+  defp await_sleep(other, id, tries \\ 500) do
+    sleeps =
+      "SELECT COUNT(*) FROM information_schema.PROCESSLIST " <>
+        "WHERE ID = #{id} AND STATE = 'User sleep'"
+
+    cond do
+      sql(other, sleeps) == [[1]] ->
+        :ok
+
+      tries == 0 ->
+        flunk("the session does not reach the sleep")
+
+      true ->
+        Process.sleep(10)
+        await_sleep(other, id, tries - 1)
+    end
   end
 
   # A proxy that answers the first command naming `needle` with ERR 1317, as a
