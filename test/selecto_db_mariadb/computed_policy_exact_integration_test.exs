@@ -275,6 +275,15 @@ defmodule SelectoDBMariaDB.ComputedPolicyExactIntegrationTest do
           redact_fields: [],
           columns: %{id: %{type: :integer}, site: %{type: site_type}, label: %{type: :string}},
           associations: %{}
+        },
+        # It has no tenant. The column of its policy, `site`, is left out.
+        bridge: %{
+          source_table: "wp_bridge",
+          primary_key: :item_id,
+          fields: [:item_id, :acc_id],
+          redact_fields: [],
+          columns: %{item_id: %{type: :integer}, acc_id: %{type: :integer}},
+          associations: %{}
         }
       },
       joins: %{a: %{type: :left, name: "a"}, th: %{type: :left, name: "th"}}
