@@ -217,6 +217,8 @@ provides:
   the reason `:unsupported_feature`.
 - The adapter declares `supports?(:execute_timeout)`. A statement carries its
   `:timeout` as the server's `max_statement_time`, for that statement only.
+  The `:timeout` of a read or write limits the whole call: the statement that first asks
+  for the columns of its tables takes its share.
   Without a `:timeout` a pool gets the driver's 15 seconds, and a connection you
   hold only the limit of its own checkout. A statement that does not end on a
   connection you hold closes it, which rolls your transaction back.

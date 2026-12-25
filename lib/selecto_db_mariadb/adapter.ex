@@ -298,7 +298,7 @@ defmodule SelectoDBMariaDB.Adapter do
     if dependency_available?() do
       with :ok <- require_binary_protocol(opts) do
         # The server stops any statement (statement/2).
-        opts = Session.timed(connection, opts, true)
+        opts = Session.timed(connection, call_limit(opts), true)
 
         route(
           connection,
@@ -312,6 +312,13 @@ defmodule SelectoDBMariaDB.Adapter do
     end
   rescue
     error in DBConnection.ConnectionError -> {:error, sanitize_error(error)}
+  end
+
+  # A catalog read is part of a caller's call and gets what is left of its `:timeout`.
+  defp call_limit(opts) do
+    if Keyword.get(opts, :selecto_catalog) == true,
+      do: Keyword.merge(Selecto.Executor.call_limit_options(), opts),
+      else: opts
   end
 
   # A Selecto read follows Session.guarded_read/5; a catalog read Selecto issues

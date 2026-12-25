@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed: the `:timeout` of a read or write limits the whole call. Before, the statement that
+  first asks for the columns of a table had the driver's 15 seconds, so
+  `Selecto.execute(query, timeout: 2_000)` waited 16 seconds for a server that did not
+  answer, and a write with `timeout: 1_000` could wait 15 seconds and then still be sent.
+  It needs the `selecto` of the same release.
 - Security: a new row whose foreign key leads to one table or another by a type column is
   held to the row that its type names, in an insert, in each row of a batch and in an
   upsert that inserts, as an update was. Before, it was stored when the foreign key's own
