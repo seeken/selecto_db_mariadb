@@ -77,6 +77,7 @@ defmodule SelectoDBMariaDB.Upsert do
           with :ok <- control.(conn, "RELEASE SAVEPOINT #{savepoint}"),
                :ok <-
                  InsertAdmission.check_written_key(conn, command, inserted, execute, opts),
+               :ok <- ReferenceCheck.after_insert(conn, command, inserted, execute, opts),
                do: {:ok, 1}
 
         {:ok, %{num_rows: count}} ->

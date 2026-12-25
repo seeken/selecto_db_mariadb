@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Security: a new row whose foreign key leads to one table or another by a type column is
+  held to the row that its type names, in an insert, in each row of a batch and in an
+  upsert that inserts, as an update was. Before, it was stored when the foreign key's own
+  table had a row of that number, and could name another tenant's row of the other table.
+  It is refused with `:cardinality_mismatch`, and the whole write is rolled back. The row
+  is read again by its primary key. A row that cannot be found by it is refused with
+  `:query_rule_not_evaluable`: a key from a column default or an expression, zero for an
+  `AUTO_INCREMENT` column, no primary key, or a `BEFORE INSERT` trigger.
+- Breaking: an update that only the guard of a reference keeps from its rows is a
+  `:cardinality_mismatch`, whatever count was expected. Before, it was a success with no rows
+  if none was expected. Needs the matching `selecto`.
+- Breaking, with the matching `selecto`: `hours_between` and `fractional_days_between` from or to a
+  time without a zone are refused if the query has a timezone other than UTC, as they are for a
+  date. Before, that timezone was ignored, and a day with a clock change had 24 hours.
 - Changed: a connection that the adapter opens over TCP sets `nodelay: true`. Before, each
   prepared statement could wait about 40 ms. A `nodelay` in the host's `:socket_options` wins.
 - Fixed, with the matching `selecto`: a set operation whose operand has a CTE, and the category

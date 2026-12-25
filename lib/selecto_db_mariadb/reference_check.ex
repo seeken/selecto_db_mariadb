@@ -8,15 +8,35 @@ defmodule SelectoDBMariaDB.ReferenceCheck do
   # the checks find are locked too, so the answer is the committed one and still holds
   # when the write commits.
   #
-  # An upsert is checked by its conflict target when it has updated the row that it found
-  # (SelectoDBMariaDB.Upsert). A table without a primary key, and an UPDATE that writes
-  # other rows than the locked ones, are refused: nothing says which rows to read.
+  # A new row is read again by its primary key: the assigned values, or the statement's
+  # own AUTO_INCREMENT value. A key that the database makes in another way does not say
+  # which row it is, and a BEFORE INSERT trigger may have changed it. An upsert
+  # (SelectoDBMariaDB.Upsert) is checked by its conflict target when it has updated the row
+  # that it found, and as an insert when it has inserted one. A table without a primary
+  # key, and an UPDATE that writes other rows than the locked ones, are refused: nothing
+  # says which rows to read.
 
   alias SelectoDBMariaDB.WriteCompiler
   alias Selecto.Write.{Command, Error, ReferenceConditions, ReferenceGuards}
 
   @lock " LOCK IN SHARE MODE"
   @chunk 500
+
+  @kinds [
+    insert: :stored,
+    insert: :parent,
+    insert: :child,
+    update: :stored,
+    update: :parent,
+    update: :child,
+    upsert: :stored,
+    upsert: :parent,
+    upsert: :child,
+    upsert: :conflict
+  ]
+
+  @doc "The checks that this module makes. The core refuses a write that needs another one."
+  def kinds, do: @kinds
 
   @doc "The primary key and its values of the rows that an update will write, or nil."
   def before(connection, %Command{operation: :update} = command, execute, opts) do
@@ -51,11 +71,7 @@ defmodule SelectoDBMariaDB.ReferenceCheck do
   end
 
   defp primary_key(connection, command, execute, opts) do
-    {schema, params} =
-      case command.relation |> to_string() |> String.split(".") do
-        [schema, table] -> {"?", [schema, table]}
-        parts -> {"DATABASE()", [List.last(parts)]}
-      end
+    {schema, params} = catalog(command)
 
     with {:ok, %{rows: rows}} <-
            execute.(
@@ -67,6 +83,112 @@ defmodule SelectoDBMariaDB.ReferenceCheck do
            ),
          do: {:ok, List.flatten(rows)}
   end
+
+  defp catalog(command) do
+    case command.relation |> to_string() |> String.split(".") do
+      [schema, table] -> {"?", [schema, table]}
+      parts -> {"DATABASE()", [List.last(parts)]}
+    end
+  end
+
+  # The primary key with the type of each column and whether it is AUTO_INCREMENT.
+  defp key_columns(connection, command, execute, opts) do
+    {schema, params} = catalog(command)
+
+    with {:ok, %{rows: rows}} <-
+           execute.(
+             connection,
+             "SELECT COLUMN_NAME, DATA_TYPE, EXTRA FROM information_schema.COLUMNS " <>
+               "WHERE TABLE_SCHEMA = " <> schema <> " AND TABLE_NAME = ? AND COLUMN_KEY = 'PRI'",
+             params,
+             opts
+           ),
+         do: {:ok, rows}
+  end
+
+  # Such a trigger can store the row under another key than the assigned one.
+  defp key_triggers(connection, command, execute, opts) do
+    {schema, params} = catalog(command)
+
+    with {:ok, %{rows: [[count]]}} <-
+           execute.(
+             connection,
+             "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = " <>
+               schema <>
+               " AND EVENT_OBJECT_TABLE = ? AND EVENT_MANIPULATION = 'INSERT' " <>
+               "AND ACTION_TIMING = 'BEFORE'",
+             params,
+             opts
+           ),
+         do: {:ok, count}
+  end
+
+  @integers ~w(tinyint smallint mediumint int integer bigint)
+  @strings ~w(char varchar binary varbinary uuid)
+
+  defp new_key(key, command, result, opts) do
+    values =
+      Enum.map(key, fn [column, type, extra] ->
+        generated? = extra |> to_string() |> String.downcase() =~ "auto_increment"
+
+        command.assignments
+        |> Enum.find(&same_name?(&1.field, column))
+        |> assigned(opts)
+        |> key_value(type |> to_string() |> String.downcase(), generated?, result)
+      end)
+
+    if Enum.all?(values, &match?({:ok, _value}, &1)) do
+      same = Enum.map_join(key, " AND ", fn [column | _rest] -> quote_id(column) <> " = ?" end)
+      {:ok, {same, Enum.map(values, &elem(&1, 1))}}
+    else
+      not_evaluable()
+    end
+  end
+
+  defp assigned(%{value: {kind, _} = value}, opts) when kind in [:literal, :context] do
+    case WriteCompiler.compile_value(value, opts) do
+      {:ok, %{params: params}} when length(params) == 1 -> hd(WriteCompiler.bind_params(params))
+      _unknown -> {:unknown, kind}
+    end
+  end
+
+  defp assigned(%{value: value}, _opts), do: value
+  defp assigned(nil, _opts), do: nil
+
+  # The values that name the stored row as they are: a comparison in the column's own
+  # type. The server makes a new value of any zero for an AUTO_INCREMENT column.
+  defp key_value(nil, _type, true, %{metadata: %{last_insert_id: id}})
+       when is_integer(id) and id > 0,
+       do: {:ok, id}
+
+  defp key_value(value, type, generated?, _result) when type in @integers do
+    case integer(value) do
+      {:ok, number} when number > 0 or not generated? -> {:ok, number}
+      _other -> :error
+    end
+  end
+
+  defp key_value(value, type, false, _result)
+       when type in @strings and is_integer(value),
+       do: {:ok, Integer.to_string(value)}
+
+  defp key_value(value, type, false, _result) when type in @strings and is_binary(value),
+    do: {:ok, value}
+
+  defp key_value(%Date{} = value, "date", false, _result), do: {:ok, value}
+  defp key_value(%NaiveDateTime{} = value, "datetime", false, _result), do: {:ok, value}
+  defp key_value(_value, _type, _generated?, _result), do: :error
+
+  defp integer(value) when is_integer(value), do: {:ok, value}
+
+  defp integer(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {number, ""} -> {:ok, number}
+      _other -> :error
+    end
+  end
+
+  defp integer(_value), do: :error
 
   # An update of a key column leaves the row under its new value.
   defp written_keys(key, rows, command) do
@@ -105,7 +227,7 @@ defmodule SelectoDBMariaDB.ReferenceCheck do
       do: not_evaluable()
 
   def after_update(connection, command, {key, rows}, _affected, execute, opts) do
-    {text, params} = check(command)
+    check = check(command)
     columns = "(#{Enum.map_join(key, ", ", &quote_id/1)})"
     markers = "(#{Enum.map_join(key, ", ", fn _column -> "?" end)})"
 
@@ -114,7 +236,7 @@ defmodule SelectoDBMariaDB.ReferenceCheck do
     |> Enum.reduce_while(:ok, fn rows, :ok ->
       by_key = "#{columns} IN (#{Enum.map_join(rows, ", ", fn _row -> markers end)})"
 
-      case held?(connection, command, {by_key, Enum.concat(rows)}, {text, params}, execute, opts) do
+      case held?(connection, command, {by_key, Enum.concat(rows)}, check, execute, opts) do
         {:ok, count} when count == length(rows) -> {:cont, :ok}
         {:ok, _count} -> {:halt, ReferenceGuards.refused()}
         error -> {:halt, error}
@@ -122,19 +244,43 @@ defmodule SelectoDBMariaDB.ReferenceCheck do
     end)
   end
 
-  @doc "Holds the row that an upsert has updated to the checks, by its conflict target."
-  def after_upsert(connection, command, where, execute, opts) do
-    case command |> ReferenceConditions.update_part() |> check() do
+  @doc "Holds the row that an insert, or an upsert, has inserted to the checks."
+  def after_insert(connection, %Command{operation: operation} = command, result, execute, opts)
+      when operation in [:insert, :upsert] do
+    case check(command) do
       nil ->
         :ok
 
       check ->
-        case held?(connection, command, {where.text, where.params}, check, execute, opts) do
-          {:ok, 1} -> :ok
-          {:ok, _count} -> ReferenceGuards.refused()
-          error -> error
+        with {:ok, [_ | _] = key} <- key_columns(connection, command, execute, opts),
+             {:ok, row} <- new_key(key, command, result, opts),
+             {:ok, 0} <- key_triggers(connection, command, execute, opts),
+             {:ok, 1} <- held?(connection, command, row, {"TRUE", []}, execute, opts),
+             {:ok, held} <- held?(connection, command, row, check, execute, opts) do
+          if held == 1, do: :ok, else: ReferenceGuards.refused()
+        else
+          {:error, _reason} = error -> error
+          _unknown -> not_evaluable()
         end
     end
+  end
+
+  def after_insert(_connection, _command, _result, _execute, _opts), do: :ok
+
+  @doc "Holds the row that an upsert has updated to the checks, by its conflict target."
+  def after_upsert(connection, command, where, execute, opts) do
+    # The row as it is stored now is held to the checks of a new row as well, as in a
+    # database that makes them in RETURNING.
+    [ReferenceConditions.update_part(command), command]
+    |> Enum.map(&check/1)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.reduce_while(:ok, fn check, :ok ->
+      case held?(connection, command, {where.text, where.params}, check, execute, opts) do
+        {:ok, 1} -> {:cont, :ok}
+        {:ok, _count} -> {:halt, ReferenceGuards.refused()}
+        error -> {:halt, error}
+      end
+    end)
   end
 
   defp check(command) do
@@ -162,7 +308,7 @@ defmodule SelectoDBMariaDB.ReferenceCheck do
 
   defp not_evaluable do
     {:error,
-     Error.new(:query_enforcement, "MariaDB cannot read the rows of this update again",
+     Error.new(:query_enforcement, "MariaDB cannot read the rows of this write again",
        details: %{
          code: :query_rule_not_evaluable,
          reason: :reference_conditions,

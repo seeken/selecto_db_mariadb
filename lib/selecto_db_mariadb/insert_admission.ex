@@ -285,11 +285,22 @@ defmodule SelectoDBMariaDB.InsertAdmission do
     end
   end
 
-  defp allowed?(connection, checked, execute, opts) do
-    with {:ok, statement} <- WriteCompiler.compile_key_check(checked, opts),
-         {:ok, %{rows: [[allowed]]}} <-
+  defp allowed?(connection, checked, execute, opts),
+    do: answer(connection, WriteCompiler.compile_key_check(checked, opts), execute, opts)
+
+  defp answer(connection, statement, execute, opts) do
+    with {:ok, statement} <- statement,
+         {:ok, %{rows: [[answer]]}} <-
            execute.(connection, statement.text, statement.params, opts),
-         do: {:ok, allowed == 1}
+         do: {:ok, answer == 1}
+  end
+
+  # A write that only its reference guards kept from writing a row is refused, whatever
+  # count was expected.
+  def written(connection, command, affected, execute, opts) do
+    ReferenceGuards.written(command, affected, fn ->
+      answer(connection, WriteCompiler.compile_match(command, opts), execute, opts)
+    end)
   end
 
   defp check_written_key(connection, command, key, insert_result, execute, opts) do

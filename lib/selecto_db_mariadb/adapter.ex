@@ -1061,7 +1061,7 @@ defmodule SelectoDBMariaDB.Adapter do
       atomic_batch: true,
       write_graph: false,
       prepared_candidate_state: false,
-      reference_conditions: true,
+      reference_conditions: ReferenceCheck.kinds(),
       # Guarded inserts are re-read under their predicate in the write
       # transaction (SelectoDBMariaDB.InsertAdmission), so DECIMAL scale
       # rounding is part of admission.
@@ -1241,6 +1241,8 @@ defmodule SelectoDBMariaDB.Adapter do
            ),
          {:ok, affected_rows} <- enforce_cardinality(command, query_result),
          :ok <-
+           InsertAdmission.written(connection, command, affected_rows, &execute_unchecked/4, opts),
+         :ok <-
            InsertAdmission.after_insert(
              connection,
              command,
@@ -1250,6 +1252,14 @@ defmodule SelectoDBMariaDB.Adapter do
            ),
          :ok <-
            InsertAdmission.check_written_key(
+             connection,
+             command,
+             query_result,
+             &execute_unchecked/4,
+             opts
+           ),
+         :ok <-
+           ReferenceCheck.after_insert(
              connection,
              command,
              query_result,
