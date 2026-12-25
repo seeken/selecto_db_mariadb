@@ -205,8 +205,7 @@ defmodule SelectoDBMariaDB.NameRuleIntegrationTest do
 
   test "different lists of one name in two union members are private to each", ctx do
     union = Selecto.union(labelled(ctx, "L"), labelled(ctx, "R"), all: true)
-    # Known (LOW): MariaDB does not parse a WITH inside a set operand.
-    assert {:error, %Selecto.Error{type: :query_error}} = Selecto.execute(union)
+    assert outcome(union) == [["a", "L"], ["a", "R"], ["b", nil], ["b", nil]]
 
     # A member's list and a different statement list of that name refuse.
     body = fn -> Selecto.union(labelled(ctx, "L"), labelled(ctx, "L"), all: true) end

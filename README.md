@@ -209,6 +209,12 @@ provides:
 - Tenant and site columns compare by their utf8mb4 bytes, whatever their
   collation or character set, so tenant `'t1'` never reaches `'T1'` or
   `'t1 '`. You do not need a `_bin` collation.
+- A connection that the adapter opens over TCP sets `nodelay: true`, so a prepared
+  statement does not wait for a delayed acknowledgement. A `nodelay` in the
+  `:socket_options` you pass wins. A pool that you start yourself needs
+  `socket_options: [nodelay: true]`.
+- A subquery with a limit or an offset inside `IN`, `ANY` or `ALL` is refused with
+  the reason `:unsupported_feature`.
 - The adapter declares `supports?(:execute_timeout)`. A statement carries its
   `:timeout` as the server's `max_statement_time`, for that statement only.
   Without a `:timeout` a pool gets the driver's 15 seconds, and a connection you
@@ -251,11 +257,10 @@ rename one of them. Identical copies of a list are one list. Selecto's generated
 CTEs (values-backed schemas, hierarchy joins) are named `__selecto_...` by their
 content, within 64 characters.
 
-MariaDB does not parse a `WITH` inside a set operand, so a union member that
+MariaDB does not parse a `WITH` at the start of a set operand. A union member that
 defines its own CTE or VALUES list, or whose closure or hierarchy join or
-values-backed schema generates one, fails as a query error (1064). Other
-adapters keep such a list private to its member, so two members may define one
-name differently there.
+values-backed schema generates one, is therefore read as a derived table. Such a
+list is private to its member, so two members may define one name differently.
 
 ## Write previews
 

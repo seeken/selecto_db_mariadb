@@ -422,12 +422,10 @@ defmodule SelectoDBMariaDB.NestedWithIntegrationTest do
     assert rows(union_cte(conn, false)) == [["a", "a"], ["b", "b"]]
   end
 
-  # Known (LOW): MariaDB does not parse a WITH inside a set operand, so a union
-  # member that defines its own CTE fails as a query error (1064).
-  test "a union member defining its own CTE fails on MariaDB, in a CTE body or at the top",
-       %{conn: conn} do
-    for query <- [union_cte(conn, true), union_body(conn, true).()] do
-      assert {:error, %Selecto.Error{type: :query_error}} = Selecto.execute(query)
-    end
+  # MariaDB does not parse a WITH at the start of a set operand, so the operand is
+  # read as a derived table.
+  test "a union member may define its own CTE, in a CTE body or at the top", %{conn: conn} do
+    assert rows(union_cte(conn, true)) == [["a", "a"], ["b", "b"]]
+    assert Enum.sort(rows(union_body(conn, true).())) == [[1, "a"], [2, "b"]]
   end
 end

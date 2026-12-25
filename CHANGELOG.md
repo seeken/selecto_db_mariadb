@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Changed: a connection that the adapter opens over TCP sets `nodelay: true`. Before, each
+  prepared statement could wait about 40 ms. A `nodelay` in the host's `:socket_options` wins.
+- Fixed, with the matching `selecto`: a set operation whose operand has a CTE, and the category
+  `:fulltext_index_missing` of a search without its index. A limited subquery in `IN`, `ANY` or
+  `ALL` is refused as `:unsupported_feature`.
 - Breaking: a write or transaction whose `COMMIT` got no definite answer fails with
   `:transaction_outcome_unknown`, and its connection is closed. Before, it was
   `:transaction_failed` for a write and `:commit_outcome_unknown` for a transaction, and

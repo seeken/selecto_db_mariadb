@@ -116,7 +116,7 @@ defmodule SelectoDBMariaDB.Adapter do
 
   def connect(opts) when is_list(opts) do
     if dependency_available?() do
-      case MyXQL.start_link(opts) do
+      case opts |> without_delay() |> MyXQL.start_link() do
         {:ok, conn} -> {:ok, conn}
         {:error, reason} -> {:error, reason}
       end
@@ -126,6 +126,29 @@ defmodule SelectoDBMariaDB.Adapter do
   end
 
   def connect(other), do: {:error, {:invalid_connection_options, other}}
+
+  # Without TCP_NODELAY a prepared statement can wait about 40 ms for a delayed
+  # acknowledgement of the server. An option of the host wins.
+  defp without_delay(opts) do
+    socket_options = opts[:socket_options] || []
+
+    if tcp?(opts) and not Enum.any?(socket_options, &match?({:nodelay, _}, &1)),
+      do: Keyword.put(opts, :socket_options, [{:nodelay, true} | socket_options]),
+      else: opts
+  end
+
+  # The driver's own rule for a TCP or a UNIX socket.
+  defp tcp?(opts) do
+    case Keyword.get(opts, :protocol) do
+      nil ->
+        not Keyword.has_key?(opts, :socket) and
+          (Keyword.has_key?(opts, :port) or
+             not is_nil(Keyword.get(opts, :hostname, System.get_env("MYSQL_HOST"))))
+
+      protocol ->
+        protocol == :tcp
+    end
+  end
 
   @impl true
   def disconnect(connection) when is_pid(connection) do
