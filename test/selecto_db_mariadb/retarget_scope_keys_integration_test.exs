@@ -149,8 +149,19 @@ defmodule SelectoDBMariaDB.RetargetScopeKeysIntegrationTest do
   test "a through target scope key the target does not expose is refused, never key-only" do
     domain = retarget_domain(:v1)
 
+    bridges = %{
+      source_table: "bridges",
+      primary_key: :id,
+      tenant_field: :org_key,
+      fields: [:id, :acc_id, :org_key],
+      columns: %{id: %{type: :integer}, acc_id: %{type: :integer}, org_key: %{type: :string}},
+      associations: %{}
+    }
+
     through =
-      put_in(domain, [:source, :associations, :a, :through], %{
+      domain
+      |> put_in([:schemas, :bridges], bridges)
+      |> put_in([:source, :associations, :a, :through], %{
         table: "bridges",
         owner_key: :id,
         related_key: :acc_id,

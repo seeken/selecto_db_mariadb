@@ -27,7 +27,6 @@ defmodule SelectoDBMariaDB.CallLimitIntegrationTest do
     schemas: %{},
     joins: %{},
     writes: %{
-      schema_version: 1,
       operations: %{insert: %{enabled: true}},
       fields: %{id: %{insertable: true}, name: %{insertable: true}, tenant_id: %{}},
       scope: %{tenant: %{field: :tenant_id, required: true}}

@@ -222,7 +222,10 @@ defmodule SelectoDBMariaDB.SubqueryCacheIntegrationTest do
         }),
       schemas: %{
         acc:
-          relation("rs_acc", id: :integer, org_key: :string, region_id: :integer, label: :string)
+          relation("rs_acc", id: :integer, org_key: :string, region_id: :integer, label: :string),
+        bridge:
+          relation("th_bridge", item_id: :integer, acc_id: :integer, org_key: :string)
+          |> Map.merge(%{primary_key: :item_id, tenant_field: :org_key})
       },
       joins: %{th: %{type: :left, name: "th"}}
     }

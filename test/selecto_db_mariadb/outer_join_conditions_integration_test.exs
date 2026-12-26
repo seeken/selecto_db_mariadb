@@ -1,3 +1,5 @@
+Code.require_file("test/support/refused_domains.exs", Mix.Project.deps_paths()[:selecto])
+
 defmodule SelectoDBMariaDB.OuterJoinConditionsIntegrationTest do
   # A left join keeps the conditions of a subquery in its ON: the tenants a retarget
   # admits, a bridge's tenant and its `where`. MySQL drops them in some plans; MariaDB
@@ -19,7 +21,13 @@ defmodule SelectoDBMariaDB.OuterJoinConditionsIntegrationTest do
         data = load!(conn, unquote(size), unquote(indexed))
 
         for {name, domain, tenants, shape} <- cases() do
-          query = Selecto.configure!(domain, conn, adapter: Adapter, validate: false)
+          # A label is of every tenant and its parts are not: such a domain does not load.
+          configure =
+            if shape in [:direct, :linked],
+              do: &SelectoTest.RefusedDomains.refused!/3,
+              else: &Selecto.configure!/3
+
+          query = configure.(domain, conn, adapter: Adapter, validate: false)
 
           query =
             case tenants do

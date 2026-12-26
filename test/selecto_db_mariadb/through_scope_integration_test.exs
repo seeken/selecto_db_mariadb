@@ -1,3 +1,5 @@
+Code.require_file("test/support/refused_domains.exs", Mix.Project.deps_paths()[:selecto])
+
 defmodule SelectoDBMariaDB.ThroughScopeIntegrationTest do
   # A through association pairs root -> bridge -> target scope keys. When one
   # side may hold text (by its own declared type; an undeclared column is
@@ -30,8 +32,15 @@ defmodule SelectoDBMariaDB.ThroughScopeIntegrationTest do
             do: [{:tenant, 7}, {:tenant, "7"}, {:required, 7}],
             else: [{:tenant, "t1"}, {:required, "t1"}]
 
+        # Without a definition of the join table the domain does not load. The builder pairs
+        # the tenants all the same.
+        configure =
+          if unquote(declared),
+            do: &Selecto.configure!/3,
+            else: &SelectoTest.RefusedDomains.refused!/3
+
         for bound <- bounds do
-          base = Selecto.configure!(domain, conn, adapter: Adapter, validate: false)
+          base = configure.(domain, conn, adapter: Adapter, validate: false)
 
           base =
             case bound do

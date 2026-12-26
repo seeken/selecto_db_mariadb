@@ -1,3 +1,5 @@
+Code.require_file("test/support/refused_domains.exs", Mix.Project.deps_paths()[:selecto])
+
 defmodule SelectoDBMariaDB.TenantExactCompareIntegrationTest do
   # Tenant and site identity compares by the stored bytes. Under MariaDB's
   # default collation (utf8mb4_uca1400_ai_ci, PAD SPACE) tenant 't1' also
@@ -95,9 +97,10 @@ defmodule SelectoDBMariaDB.TenantExactCompareIntegrationTest do
 
       test "a tenant relation reached across a shared hop carries the exact tenant", ctx do
         with_tenant_tables(ctx.collation, fn conn ->
+          # That domain does not load. The builder keeps to the tenant all the same.
           query =
-            conn
-            |> configure()
+            domain_across_a_shared_hop()
+            |> SelectoTest.RefusedDomains.refused!(conn, adapter: Adapter, validate: false)
             |> Selecto.with_tenant("t1")
             |> Selecto.select(["id", "bin.notes.id"])
             |> Selecto.filter([{"bin.notes.id", :not_null}])
@@ -730,15 +733,7 @@ defmodule SelectoDBMariaDB.TenantExactCompareIntegrationTest do
           relation(
             "bins",
             [id: :integer, label: :string],
-            %{
-              notes: %{
-                queryable: :notes,
-                field: :notes,
-                owner_key: :id,
-                related_key: :bin_id,
-                cardinality: :many
-              }
-            },
+            %{},
             nil
           ),
         notes:
@@ -751,9 +746,24 @@ defmodule SelectoDBMariaDB.TenantExactCompareIntegrationTest do
       },
       joins: %{
         customer: %{type: :left, name: "customer"},
-        bin: %{type: :left, name: "bin", joins: %{notes: %{type: :left, name: "notes"}}}
+        bin: %{type: :left, name: "bin"}
       }
     }
+  end
+
+  # All tenants share the bins; the notes are of tenants.
+  defp domain_across_a_shared_hop do
+    notes = %{
+      queryable: :notes,
+      field: :notes,
+      owner_key: :id,
+      related_key: :bin_id,
+      cardinality: :many
+    }
+
+    domain()
+    |> put_in([:schemas, :bins, :associations, :notes], notes)
+    |> put_in([:joins, :bin, :joins], %{notes: %{type: :left, name: "notes"}})
   end
 
   defp command(operation, opts) do
