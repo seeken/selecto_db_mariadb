@@ -26,12 +26,15 @@ defmodule SelectoDBMariaDB.ReferenceCheck do
     insert: :stored,
     insert: :parent,
     insert: :child,
+    insert: :hidden,
     update: :stored,
     update: :parent,
     update: :child,
+    update: :hidden,
     upsert: :stored,
     upsert: :parent,
     upsert: :child,
+    upsert: :hidden,
     upsert: :conflict
   ]
 

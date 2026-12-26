@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added: writes to a domain whose tables state `required_filters` of their own check that a new
+  reference names no hidden row (the `:hidden` checks of `metadata.reference_conditions`).
 - Fixed: a stream of host SQL that its reader stops early asks the server for an answer before
   the connection goes back to the pool, and closes it if there is none within a second. Before,
   the next read got a connection that did not answer. A stream read to its end costs nothing more.
