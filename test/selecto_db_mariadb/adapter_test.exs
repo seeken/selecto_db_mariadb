@@ -73,7 +73,7 @@ defmodule SelectoDBMariaDB.AdapterTest do
              SelectoDBMariaDB.Adapter.preview_write(:unused, insert, context: %{tenant_id: 45})
 
     assert insert_sql =~ "INSERT INTO `items`"
-    assert insert_sql =~ "EXISTS (SELECT 1 FROM `tenants` WHERE `id` = ?)"
+    assert insert_sql =~ "EXISTS (SELECT 1 FROM `tenants` WHERE `id` = ? LOCK IN SHARE MODE)"
 
     upsert =
       command!(:upsert,
@@ -396,7 +396,7 @@ defmodule SelectoDBMariaDB.AdapterTest do
     assert sql ==
              "INSERT INTO `tasks` (`project_id`) SELECT ? WHERE EXISTS " <>
                "(SELECT 1 FROM `projects` AS `selecto_fk_parent` " <>
-               "WHERE `selecto_fk_parent`.`id` = ? AND `selecto_fk_parent`.`tenant_id` = ?)"
+               "WHERE `selecto_fk_parent`.`id` = ? AND `selecto_fk_parent`.`tenant_id` = ? LOCK IN SHARE MODE)"
 
     update =
       command!(:update,
@@ -410,7 +410,7 @@ defmodule SelectoDBMariaDB.AdapterTest do
 
     assert update_sql =~
              "WHERE `id` = ? AND EXISTS (SELECT 1 FROM `projects` AS `selecto_fk_parent` " <>
-               "WHERE `selecto_fk_parent`.`id` = ? AND `selecto_fk_parent`.`tenant_id` = ?)"
+               "WHERE `selecto_fk_parent`.`id` = ? AND `selecto_fk_parent`.`tenant_id` = ? LOCK IN SHARE MODE)"
 
     several = %{insert | metadata: %{foreign_key_guards: [%{guard | tenant_value: [7, 8]}]}}
 
@@ -419,7 +419,7 @@ defmodule SelectoDBMariaDB.AdapterTest do
 
     assert sql =~
              "`id` = ? AND (`selecto_fk_parent`.`tenant_id` = ? OR " <>
-               "`selecto_fk_parent`.`tenant_id` = ?))"
+               "`selecto_fk_parent`.`tenant_id` = ?) LOCK IN SHARE MODE)"
 
     base = Map.drop(guard, [:tenant_field, :tenant_value, :tenant_exact])
 
@@ -466,7 +466,7 @@ defmodule SelectoDBMariaDB.AdapterTest do
                "(SELECT 1 FROM `projects` AS `selecto_fk_parent` " <>
                "WHERE `selecto_fk_parent`.`id` = ? AND (`selecto_fk_parent`.`tenant_id` = ? AND " <>
                "CAST(CONVERT(`selecto_fk_parent`.`tenant_id` USING utf8mb4) AS BINARY) = " <>
-               "CAST(? AS BINARY)))"
+               "CAST(? AS BINARY)) LOCK IN SHARE MODE)"
   end
 
   test "tenant predicates compare by stored bytes unless the domain types them non-text" do
@@ -511,7 +511,7 @@ defmodule SelectoDBMariaDB.AdapterTest do
     # An undeclared type is server-decided: text by its bytes, a 'binary'
     # collation (numeric, temporal) plainly.
     assert untyped =~
-             "(`tenant_id` = ? AND (COLLATION(`tenant_id`) = 'binary' OR " <>
+             "(`tenant_id` = ? AND (COLLATION(`tenant_id`) = 'binary' OR COERCIBILITY(`tenant_id`) = 5 OR " <>
                "CAST(CONVERT(`tenant_id` USING utf8mb4) AS BINARY) = CAST(? AS BINARY)))"
 
     assert {:ok, %Preview{statements: [%{text: plain, params: plain_params} = statement]}} =

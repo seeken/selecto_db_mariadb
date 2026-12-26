@@ -7,6 +7,20 @@
 - Fixed: a stream of host SQL that its reader stops early asks the server for an answer before
   the connection goes back to the pool, and closes it if there is none within a second. Before,
   the next read got a connection that did not answer. A stream read to its end costs nothing more.
+- Security: a write holds the rows that it refers to until its commit (`LOCK IN SHARE MODE`). Another
+  transaction could move or delete such a row between the check and the commit, and the
+  written row then referred to another tenant's row or to none. The user of the database
+  needs only `SELECT` on the other table. A write can now end with
+  an error of the category `:deadlock_detected`: repeat it.
+- Security: an upsert that writes the tenant column, or has it in its conflict target, changes the
+  row that it finds only if that row has the same tenant already, compared byte by byte.
+  Otherwise it is a `:cardinality_mismatch`. The adapter
+  reports this as `stored_tenants`. Needs the matching `selecto`.
+- Security: for a host with several tenants, or without a limit, an insert, update or upsert
+  checks that a referenced row has the tenant of the row that refers to it. Needs the matching
+  `selecto`.
+- Fixed: a write to a table whose tenant column has the type `UUID`, and is declared as `uuid`, takes the
+  tenant in capital letters too. Before, it found no row.
 - Fixed: `introspect_table/3` gives one association for a foreign key of several columns, by
   the column that is not the tenant's, and pairs a second column as `source_scope_key` and
   `target_scope_key`. `unpaired_keys` lists any further columns. Before, each

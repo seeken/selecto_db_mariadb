@@ -1069,6 +1069,7 @@ defmodule SelectoDBMariaDB.Adapter do
       write_graph: false,
       prepared_candidate_state: false,
       reference_conditions: ReferenceCheck.kinds(),
+      stored_tenants: true,
       # Guarded inserts are re-read under their predicate in the write
       # transaction (SelectoDBMariaDB.InsertAdmission), so DECIMAL scale
       # rounding is part of admission.

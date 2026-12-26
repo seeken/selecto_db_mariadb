@@ -323,6 +323,7 @@ defmodule SelectoDBMariaDB.ParentTypeCasesIntegrationTest do
           relation: "vendors",
           target_field: :id,
           pairs: [],
+          above: nil,
           conditions: [%{left: :parent_type, op: :eq, right: :kind}],
           key_per_tenant?: false,
           tenant: nil,

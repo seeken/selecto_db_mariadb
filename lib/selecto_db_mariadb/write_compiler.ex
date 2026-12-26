@@ -78,7 +78,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
 
     with {:ok, assignments} <- compile_assignments(command.assignments, opts),
          {:ok, guards} <-
-           compile_foreign_key_guards(command.metadata, assignments, " LOCK IN SHARE MODE") do
+           compile_foreign_key_guards(command.metadata, assignments) do
       {:ok,
        %{
          text: "SELECT CASE WHEN #{guards.text} THEN 1 ELSE 0 END",
@@ -237,13 +237,34 @@ defmodule SelectoDBMariaDB.WriteCompiler do
           command
           | operation: :update,
             assignments: assignments,
-            predicate: predicate,
+            predicate: kept_tenants(command, predicate),
             metadata: update_metadata
         }
 
         with {:ok, statement} <- compile_update(update, opts) do
           {:ok, %{statement | params: bind_params(statement.params)}}
         end
+    end
+  end
+
+  # The row that an upsert finds keeps its tenant.
+  defp kept_tenants(%Command{metadata: metadata, assignments: assignments}, predicate) do
+    case Map.get(metadata, :stored_tenants, []) do
+      [] ->
+        predicate
+
+      fields ->
+        kept =
+          for field <- fields do
+            assigned =
+              Enum.find(assignments, &(to_string(field_name(&1.field)) == to_string(field)))
+
+            if assigned.value == {:literal, nil},
+              do: {:is_null, {:field, field}},
+              else: {:eq, {:field, field}, assigned.value}
+          end
+
+        {:and, [predicate | kept]}
     end
   end
 
@@ -573,12 +594,16 @@ defmodule SelectoDBMariaDB.WriteCompiler do
     end
   end
 
+  # Holds the rows that a write refers to until it is committed: another transaction could
+  # else move or delete one that the write has just found.
+  @parent_lock " LOCK IN SHARE MODE"
+
   # A guard proves the referenced row exists. A guard that names
   # `tenant_field` must also carry `tenant_value`; the referenced row must then
   # belong to that tenant. Its columns are qualified by a subquery alias so a
   # column missing from the referenced relation fails instead of resolving to
   # the outer write target.
-  defp compile_foreign_key_guards(metadata, assignments, lock \\ "") do
+  defp compile_foreign_key_guards(metadata, assignments) do
     metadata
     |> ReferenceGuards.before()
     |> Enum.reduce_while({:ok, [], [], assignment_parameter_count(assignments)}, fn guard,
@@ -592,7 +617,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
            {:ok, tenant} <- foreign_key_guard_tenant(guard),
            {:ok, presence} <- guard_presence(guard, tenant) do
         {text, guard_params} =
-          foreign_key_guard_text(presence, relation, target_field, value, tenant, lock)
+          foreign_key_guard_text(presence, relation, target_field, value, tenant)
 
         {:cont, {:ok, [text | texts], params ++ guard_params, offset + length(guard_params)}}
       else
@@ -634,9 +659,9 @@ defmodule SelectoDBMariaDB.WriteCompiler do
     end
   end
 
-  defp foreign_key_guard_text(:required, relation, target_field, value, nil, lock) do
+  defp foreign_key_guard_text(:required, relation, target_field, value, nil) do
     {"EXISTS (SELECT 1 FROM #{quote_relation(relation)} WHERE " <>
-       "#{quote_identifier(target_field)} = ?#{lock})", [value]}
+       "#{quote_identifier(target_field)} = ?#{@parent_lock})", [value]}
   end
 
   # The parent's tenant column compares by its stored bytes unless the domain
@@ -648,8 +673,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
          relation,
          target_field,
          value,
-         {tenant_field, tenant, mode},
-         lock
+         {tenant_field, tenant, mode}
        ) do
     alias_name = quote_identifier("selecto_fk_parent")
     tenant_column = "#{alias_name}.#{quote_identifier(tenant_field)}"
@@ -660,8 +684,7 @@ defmodule SelectoDBMariaDB.WriteCompiler do
        presence,
        "SELECT 1 FROM #{quote_relation(relation)} AS #{alias_name}",
        "#{alias_name}.#{quote_identifier(target_field)} = ?",
-       tenant_text,
-       lock
+       tenant_text
      ), [value | tenant_params]}
   end
 
@@ -694,11 +717,11 @@ defmodule SelectoDBMariaDB.WriteCompiler do
 
   # A guard with `presence: :optional` takes a missing row, but none of the key
   # that is not the tenant's.
-  defp guard_exists(:required, from, key, scope, lock),
-    do: "EXISTS (#{from} WHERE #{key} AND #{scope}#{lock})"
+  defp guard_exists(:required, from, key, scope),
+    do: "EXISTS (#{from} WHERE #{key} AND #{scope}#{@parent_lock})"
 
-  defp guard_exists(:optional, from, key, scope, lock),
-    do: "NOT EXISTS (#{from} WHERE #{key} AND NOT COALESCE(#{scope}, FALSE)#{lock})"
+  defp guard_exists(:optional, from, key, scope),
+    do: "NOT EXISTS (#{from} WHERE #{key} AND NOT COALESCE(#{scope}, FALSE)#{@parent_lock})"
 
   defp any_of([text]), do: text
   defp any_of(texts), do: "(#{Enum.join(texts, " OR ")})"
@@ -922,18 +945,28 @@ defmodule SelectoDBMariaDB.WriteCompiler do
   # converted first: CAST(col AS BINARY) alone would compare a utf16, ucs2,
   # utf32 or latin1 column's own charset bytes and never match. In `:bytes`
   # mode (UUID columns) the stored bytes are taken unconverted.
-  # An undeclared column (`:server`): a 'binary' collation (numeric,
-  # temporal, binary types) compares plainly, text by its utf8mb4 bytes.
-  # A column pair is plain only when both sides have a 'binary' collation.
+  # An undeclared or uuid column (`:server`): a 'binary' collation (numeric,
+  # temporal, binary types) and the type UUID, which has one spelling and is a number to
+  # COERCIBILITY (5), compare plainly, text by its utf8mb4 bytes.
+  # A column pair is plain only when both sides are.
   defp server_binary(column, mode, other \\ "?")
-  defp server_binary(column, :server, "?"), do: "(COLLATION(#{column}) = 'binary' OR "
+  defp server_binary(column, :server, "?"), do: "(#{plain_column(column)} OR "
 
   defp server_binary(column, :server, other),
-    do: "((COLLATION(#{column}) = 'binary' AND COLLATION(#{other}) = 'binary') OR "
+    do: "((#{plain_column(column)}) AND (#{plain_column(other)}) OR "
 
   defp server_binary(_column, _mode, _other), do: ""
   defp server_close(:server), do: ")"
   defp server_close(_mode), do: ""
+
+  defp plain_column(column) do
+    binary = "COLLATION(#{column}) = 'binary'"
+
+    # A bound value stands as often as its parameter is given.
+    if String.contains?(column, "?"),
+      do: binary,
+      else: binary <> " OR COERCIBILITY(#{column}) = 5"
+  end
 
   defp utf8mb4_bytes("?", _mode), do: "CAST(? AS BINARY)"
   defp utf8mb4_bytes(column, :bytes), do: "CAST(#{column} AS BINARY)"

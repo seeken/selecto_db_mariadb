@@ -57,11 +57,11 @@ defmodule SelectoDBMariaDB.SharedKeyReferenceIntegrationTest do
     bind = &Selecto.with_tenant(&1, %{tenant_id: 7, tenant_field: "tenant_id"})
 
     for {limit, engine, allowed} <- [
-          {:none, & &1, [1, 2, 3, 5]},
+          {:none, & &1, [1, 5]},
           {:bound, bind, [1, 5]},
           {:host_filter, &Tenant.host_filter(&1, @seven), [1, 5]},
           {:required, &Tenant.require_tenant_filter(&1, @seven), [1, 5]},
-          {:several, &Tenant.host_filter(&1, {"tenant_id", {:in, [7, 9]}}), [1, 3, 5]}
+          {:several, &Tenant.host_filter(&1, {"tenant_id", {:in, [7, 9]}}), [1, 5]}
         ],
         write <- @writes,
         limit == :bound or write != :upsert,

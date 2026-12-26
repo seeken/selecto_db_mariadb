@@ -586,7 +586,7 @@ defmodule SelectoDBMariaDB.TenantExactCompareIntegrationTest do
         {:ok, %{text: text}} = SelectoDBMariaDB.WriteCompiler.compile(update, [])
 
         assert text =~
-                 "(COLLATION(`tenant_id`) = 'binary' OR CAST(CONVERT(`tenant_id` USING utf8mb4) AS BINARY) = CAST(? AS BINARY))"
+                 "(COLLATION(`tenant_id`) = 'binary' OR COERCIBILITY(`tenant_id`) = 5 OR CAST(CONVERT(`tenant_id` USING utf8mb4) AS BINARY) = CAST(? AS BINARY))"
 
         assert {:ok, %{affected_rows: 2}} = Adapter.execute_write_unsafe(conn, update, [])
         assert column(conn, "SELECT id FROM orders WHERE total = 9 ORDER BY id") == [1, 4]
